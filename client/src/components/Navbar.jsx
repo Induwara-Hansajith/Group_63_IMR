@@ -121,12 +121,20 @@ export default function Navbar({ onSearch }) {
               )}
             </div>
           ) : (
-            <Link
-              to="/login"
-              className="rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700"
-            >
-              Sign in
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/login"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                Sign in
+              </Link>
+              <Link
+                to="/register"
+                className="rounded-xl bg-teal-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-teal-700"
+              >
+                Create account
+              </Link>
+            </div>
           )}
         </div>
       </div>
