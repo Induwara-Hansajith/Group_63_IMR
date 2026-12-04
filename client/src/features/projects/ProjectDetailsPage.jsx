@@ -1,5 +1,5 @@
 // FILE: client/src/features/projects/ProjectDetailsPage.jsx
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     ArrowLeft,
     Award,
@@ -25,30 +25,43 @@ export default function ProjectDetailsPage({ onNotify }) {
     const navigate = useNavigate();
     const { user } = useAuth();
 
-    const [project, setProject] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState("");
+    const [dataState, setDataState] = useState({
+        loadedId: null,
+        project: null,
+        error: "",
+    });
     const [cancelModalOpen, setCancelModalOpen] = useState(false);
     const [cancelling, setCancelling] = useState(false);
 
-    const loadProject = useCallback(() => {
-        setLoading(true);
-        setError("");
-        getProjectById(id)
-            .then((data) => {
-                setProject(data);
-            })
-            .catch((err) => {
-                setError(err.message || "Could not load project details.");
-            })
-            .finally(() => {
-                setLoading(false);
-            });
-    }, [id]);
+    const loading = dataState.loadedId !== String(id);
+    const { project, error } = dataState;
+
+    function setProject(updater) {
+        setDataState((prev) => ({
+            ...prev,
+            project: typeof updater === "function" ? updater(prev.project) : updater,
+        }));
+    }
 
     useEffect(() => {
-        loadProject();
-    }, [loadProject]);
+        let active = true;
+        getProjectById(id)
+            .then((data) => {
+                if (!active) return;
+                setDataState({ loadedId: String(id), project: data, error: "" });
+            })
+            .catch((err) => {
+                if (!active) return;
+                setDataState({
+                    loadedId: String(id),
+                    project: null,
+                    error: err.message || "Could not load project details.",
+                });
+            });
+        return () => {
+            active = false;
+        };
+    }, [id]);
 
     const isOwner = Boolean(
         user && project && (user.role === "admin" || (user.role === "client" && (!project.clientId || project.clientId === user.userId))),
@@ -140,7 +153,7 @@ export default function ProjectDetailsPage({ onNotify }) {
                             </span>
                             <StatusBadge status={project.status} />
                             <span className="text-xs text-slate-400">
-                                Posted {new Date(project.createdAt || Date.now()).toLocaleDateString()}
+                                Posted {project.createdAt ? new Date(project.createdAt).toLocaleDateString() : "-"}
                             </span>
                         </div>
 

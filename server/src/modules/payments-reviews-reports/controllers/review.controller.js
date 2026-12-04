@@ -10,6 +10,15 @@ async function createReview(req, res, next) {
   }
 }
 
+async function getReviews(req, res, next) {
+  try {
+    const data = await reviewService.listRecentReviews(req.query.limit);
+    return sendResponse(res, 200, 'Recent reviews retrieved successfully.', data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function getMyReviews(req, res, next) {
   try {
     const data = await reviewService.listMyReviews(req.user);
@@ -39,6 +48,7 @@ async function getReviewsByProject(req, res, next) {
 
 module.exports = {
   createReview,
+  getReviews,
   getMyReviews,
   getReviewsByUser,
   getReviewsByProject,

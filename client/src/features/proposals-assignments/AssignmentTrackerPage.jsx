@@ -1,5 +1,5 @@
 // FILE: client/src/features/proposals-assignments/AssignmentTrackerPage.jsx
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     ArrowLeft,
     Calendar,
@@ -28,33 +28,43 @@ export default function AssignmentTrackerPage({ onNotify }) {
     const { id } = useParams();
     const { user } = useAuth();
 
-    const [assignment, setAssignment] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const [dataState, setDataState] = useState({
+        loadedId: null,
+        assignment: null,
+    });
     const [busy, setBusy] = useState(false);
     const [deliverableNote, setDeliverableNote] = useState("");
     const [deliverableUrl, setDeliverableUrl] = useState("");
     const [approveModalOpen, setApproveModalOpen] = useState(false);
     const [reviewOpen, setReviewOpen] = useState(false);
 
-    const loadAssignment = useCallback(() => {
-        setLoading(true);
+    const loading = dataState.loadedId !== String(id);
+    const assignment = dataState.assignment;
+
+    function setAssignment(updater) {
+        setDataState((prev) => ({
+            ...prev,
+            assignment: typeof updater === "function" ? updater(prev.assignment) : updater,
+        }));
+    }
+
+    useEffect(() => {
+        let active = true;
         getAssignmentById(id)
             .then((data) => {
-                setAssignment(data);
+                if (!active) return;
+                setDataState({ loadedId: String(id), assignment: data });
                 if (data?.deliverableNote) setDeliverableNote(data.deliverableNote);
                 if (data?.deliverableUrl) setDeliverableUrl(data.deliverableUrl);
             })
             .catch(() => {
-                setAssignment(null);
-            })
-            .finally(() => {
-                setLoading(false);
+                if (!active) return;
+                setDataState({ loadedId: String(id), assignment: null });
             });
+        return () => {
+            active = false;
+        };
     }, [id]);
-
-    useEffect(() => {
-        loadAssignment();
-    }, [loadAssignment]);
 
     const isClient = user?.role === "client" || user?.role === "admin";
     const isFreelancer = !user || user.role === "freelancer";
@@ -67,7 +77,22 @@ export default function AssignmentTrackerPage({ onNotify }) {
                 status: nextStatus,
                 ...extra,
             });
-            setAssignment((current) => ({ ...current, ...updated, status: nextStatus }));
+            setAssignment((current) => ({
+                ...current,
+                ...updated,
+                projectTitle: updated?.projectTitle || current?.projectTitle,
+                clientName: updated?.clientName || current?.clientName,
+                freelancerName: updated?.freelancerName || current?.freelancerName,
+                agreedAmount: updated?.agreedAmount || current?.agreedAmount,
+                currency: updated?.currency || current?.currency,
+                deliverableNote: extra.deliverableNote ?? current?.deliverableNote,
+                deliverableUrl: extra.deliverableUrl ?? current?.deliverableUrl,
+                timeline:
+                    updated?.timeline && updated.timeline.length >= (current?.timeline || []).length
+                        ? updated.timeline
+                        : current?.timeline || [],
+                status: nextStatus,
+            }));
             setApproveModalOpen(false);
             onNotify?.(`Assignment marked as ${nextStatus.replaceAll("_", " ")}.`, "success");
         } catch (err) {
@@ -204,6 +229,11 @@ export default function AssignmentTrackerPage({ onNotify }) {
                         <p className="mt-1 text-xs text-slate-500">
                             Check off completed phases to keep everyone aligned.
                         </p>
+                        {milestones.length === 0 ? (
+                            <p className="mt-4 rounded-2xl border border-dashed border-slate-200 p-4 text-sm text-slate-500">
+                                No separate milestone items listed; track overall progress below.
+                            </p>
+                        ) : (
                         <ul className="mt-4 space-y-3">
                             {milestones.map((milestone) => (
                                 <li
@@ -235,6 +265,7 @@ export default function AssignmentTrackerPage({ onNotify }) {
                                 </li>
                             ))}
                         </ul>
+                        )}
                     </section>
 
                     <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -355,7 +386,7 @@ export default function AssignmentTrackerPage({ onNotify }) {
                                 <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-teal-600 ring-4 ring-white" />
                                 <p className="text-sm font-medium text-slate-800">{entry.label}</p>
                                 <p className="mt-0.5 text-xs text-slate-400">
-                                    {new Date(entry.at).toLocaleString()}
+                                    {entry.at ? new Date(entry.at).toLocaleString() : "-"}
                                 </p>
                             </li>
                         ))}

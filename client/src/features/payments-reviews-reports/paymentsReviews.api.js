@@ -14,7 +14,7 @@ async function request(path, options = {}, fallback) {
         ...options,
         headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `bearer ${token}` } : {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             ...options.headers,
         },
     }).catch(() => null);
@@ -25,7 +25,7 @@ async function request(path, options = {}, fallback) {
     }
 
     const raw = await response.text();
-    let data = {};
+    let data;
     try {
         data = raw ? JSON.parse(raw) : {};
     } catch {
@@ -191,21 +191,119 @@ const mockReportsByRange = {
     },
 };
 
+function toEntityId(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const text = String(value).trim();
+    return /^\d+$/.test(text) ? Number(text) : text;
+}
+
+function normalizePaymentMethod(method) {
+    const raw = String(method || "").trim().toLowerCase();
+    if (raw === "card" || raw === "bank_transfer" || raw === "paypal") return raw;
+    if (raw.includes("bank") || raw.includes("ach")) return "bank_transfer";
+    if (raw.includes("paypal")) return "paypal";
+    return "card";
+}
+
+function formatPaymentMethodLabel(method) {
+    const raw = String(method || "").trim();
+    const lower = raw.toLowerCase();
+    if (lower === "card") return "Card";
+    if (lower === "bank_transfer") return "Bank transfer";
+    if (lower === "paypal") return "PayPal";
+    return raw || "Escrow";
+}
+
+function normalizePayment(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+    const amount = Number(raw.amount ?? raw.Amount ?? 0);
+    const rawMethod = raw.paymentMethod ?? raw.PaymentMethod ?? raw.method ?? "";
+    const assignmentId = toEntityId(raw.assignmentId ?? raw.AssignmentID);
+    const transactionRef = raw.transactionRef ?? raw.TransactionRef ?? null;
+
+    return {
+        id: toEntityId(raw.id ?? raw.PaymentID),
+        assignmentId,
+        projectId: toEntityId(raw.projectId ?? raw.ProjectID),
+        projectTitle: raw.projectTitle ?? raw.ProjectTitle ?? "",
+        milestoneTitle:
+            raw.milestoneTitle ??
+            (transactionRef
+                ? `Ref: ${transactionRef}`
+                : assignmentId
+                  ? `Assignment #${assignmentId}`
+                  : "Project payment"),
+        clientId: toEntityId(raw.clientId ?? raw.ClientID),
+        clientName: raw.clientName ?? raw.ClientName ?? "",
+        clientCompany: raw.clientCompany ?? raw.ClientCompany ?? null,
+        freelancerId: toEntityId(raw.freelancerId ?? raw.FreelancerID),
+        freelancerName: raw.freelancerName ?? raw.FreelancerName ?? "",
+        amount,
+        platformFee: Number(raw.platformFee ?? Math.round(amount * 0.05)),
+        currency: raw.currency ?? raw.CurrencyCode ?? "USD",
+        paymentMethod: normalizePaymentMethod(rawMethod),
+        method: formatPaymentMethodLabel(rawMethod),
+        transactionRef,
+        status: String(raw.status ?? raw.PaymentStatus ?? "pending").toLowerCase(),
+        createdAt: raw.createdAt ?? raw.CreatedAt ?? null,
+        releasedAt: raw.releasedAt ?? raw.PaidAt ?? null,
+        ...(raw.mock ? { mock: true } : {}),
+    };
+}
+
+function normalizeReview(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+    const rating = Number(raw.rating ?? raw.Rating ?? 0);
+
+    return {
+        id: toEntityId(raw.id ?? raw.ReviewID),
+        assignmentId: toEntityId(raw.assignmentId ?? raw.AssignmentID),
+        projectId: toEntityId(raw.projectId ?? raw.ProjectID),
+        projectTitle: raw.projectTitle ?? raw.ProjectTitle ?? "",
+        reviewerId: toEntityId(raw.reviewerId ?? raw.ReviewerID),
+        reviewerName: raw.reviewerName ?? raw.ReviewerName ?? "",
+        revieweeId: toEntityId(raw.revieweeId ?? raw.RevieweeID),
+        revieweeName: raw.revieweeName ?? raw.RevieweeName ?? "",
+        rating,
+        comment: raw.comment ?? raw.Comment ?? "",
+        recommend: raw.recommend ?? rating >= 4,
+        createdAt: raw.createdAt ?? raw.CreatedAt ?? null,
+        ...(raw.mock ? { mock: true } : {}),
+    };
+}
+
+function toIsoDate(date) {
+    return date.toISOString().slice(0, 10);
+}
+
 export async function getPayments(params = {}) {
     const query = new URLSearchParams();
     if (params.status && params.status !== "all") query.set("status", params.status);
+    if (params.projectId) query.set("projectId", params.projectId);
     const qs = query.toString();
     const result = await request(`/payments${qs ? `?${qs}` : ""}`, {}, () => [...mockPayments]);
-    return Array.isArray(result) ? result : result.payments ?? [...mockPayments];
+    const list = Array.isArray(result) ? result : result.data ?? result.payments ?? [...mockPayments];
+    return list.map(normalizePayment);
 }
 
 export async function createPayment(payload) {
     try {
+        const body = {
+            projectId: Number(payload.projectId),
+            assignmentId: Number(payload.assignmentId),
+            amount: Number(payload.amount),
+            paymentMethod: normalizePaymentMethod(payload.paymentMethod ?? payload.method),
+            ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
+            ...(payload.currencyCode || payload.currency
+                ? { currencyCode: String(payload.currencyCode || payload.currency).toUpperCase() }
+                : {}),
+            ...(payload.transactionRef ? { transactionRef: String(payload.transactionRef).trim() } : {}),
+        };
         const result = await request("/payments", {
             method: "POST",
-            body: JSON.stringify(payload),
+            body: JSON.stringify(body),
         });
-        return result.payment ?? result;
+        return normalizePayment(result.data ?? result.payment ?? result);
     } catch (error) {
         if (error.status) throw error;
         const amount = Number(payload.amount || 0);
@@ -219,57 +317,80 @@ export async function createPayment(payload) {
             mock: true,
         };
         mockPayments = [created, ...mockPayments];
-        return created;
+        return normalizePayment(created);
+    }
+}
+
+async function updatePaymentStatus(paymentId, status, mockStatus) {
+    try {
+        const result = await request(`/payments/${encodeURIComponent(paymentId)}/status`, {
+            method: "PATCH",
+            body: JSON.stringify({ status }),
+        });
+        return normalizePayment(result.data ?? result.payment ?? result);
+    } catch (error) {
+        if (error.status) throw error;
+        mockPayments = mockPayments.map((item) =>
+            String(item.id) === String(paymentId)
+                ? {
+                      ...item,
+                      status: mockStatus,
+                      ...(mockStatus === "completed" ? { releasedAt: new Date().toISOString() } : {}),
+                  }
+                : item,
+        );
+        const matched = mockPayments.find((item) => String(item.id) === String(paymentId));
+        return normalizePayment(matched ?? { id: paymentId, status: mockStatus, mock: true });
     }
 }
 
 export async function releasePayment(paymentId) {
-    try {
-        const result = await request(`/payments/${encodeURIComponent(paymentId)}/release`, {
-            method: "POST",
-        });
-        return result.payment ?? result;
-    } catch (error) {
-        if (error.status) throw error;
-        mockPayments = mockPayments.map((item) =>
-            item.id === paymentId
-                ? { ...item, status: "completed", releasedAt: new Date().toISOString() }
-                : item,
-        );
-        return mockPayments.find((item) => item.id === paymentId);
-    }
+    return updatePaymentStatus(paymentId, "paid", "completed");
+}
+
+export async function cancelPayment(paymentId) {
+    return updatePaymentStatus(paymentId, "failed", "cancelled");
 }
 
 export async function refundPayment(paymentId) {
-    try {
-        const result = await request(`/payments/${encodeURIComponent(paymentId)}/refund`, {
-            method: "POST",
-        });
-        return result.payment ?? result;
-    } catch (error) {
-        if (error.status) throw error;
-        mockPayments = mockPayments.map((item) =>
-            item.id === paymentId ? { ...item, status: "cancelled" } : item,
-        );
-        return mockPayments.find((item) => item.id === paymentId);
-    }
+    return updatePaymentStatus(paymentId, "refunded", "cancelled");
 }
 
 export async function getReviews(params = {}) {
-    const query = new URLSearchParams();
-    if (params.userId) query.set("userId", params.userId);
-    const qs = query.toString();
-    const result = await request(`/reviews${qs ? `?${qs}` : ""}`, {}, () => [...mockReviews]);
-    return Array.isArray(result) ? result : result.reviews ?? [...mockReviews];
+    let path = "/reviews";
+    if (params.userId) {
+        path = `/reviews/user/${encodeURIComponent(params.userId)}`;
+    } else if (params.projectId) {
+        path = `/reviews/project/${encodeURIComponent(params.projectId)}`;
+    } else if (params.mine) {
+        path = "/reviews/me";
+    } else if (params.limit) {
+        path = `/reviews?limit=${encodeURIComponent(params.limit)}`;
+    }
+
+    const result = await request(path, {}, () => [...mockReviews]);
+    if (Array.isArray(result)) return result.map(normalizeReview);
+    if (Array.isArray(result.data)) return result.data.map(normalizeReview);
+    if (result.data && Array.isArray(result.data.reviews)) return result.data.reviews.map(normalizeReview);
+    if (result.data && Array.isArray(result.data.received)) {
+        return [...result.data.received, ...(result.data.given || [])].map(normalizeReview);
+    }
+    return (result.reviews ?? [...mockReviews]).map(normalizeReview);
 }
 
 export async function submitReview(payload) {
     try {
+        const body = {
+            projectId: Number(payload.projectId),
+            ...(payload.revieweeId ? { revieweeId: Number(payload.revieweeId) } : {}),
+            rating: Number(payload.rating),
+            ...(payload.comment ? { comment: String(payload.comment).trim() } : {}),
+        };
         const result = await request("/reviews", {
             method: "POST",
-            body: JSON.stringify(payload),
+            body: JSON.stringify(body),
         });
-        return result.review ?? result;
+        return normalizeReview(result.data ?? result.review ?? result);
     } catch (error) {
         if (error.status) throw error;
         const created = {
@@ -279,12 +400,98 @@ export async function submitReview(payload) {
             mock: true,
         };
         mockReviews = [created, ...mockReviews];
-        return created;
+        return normalizeReview(created);
     }
 }
 
 export async function getReportsSummary(range = "30d") {
-    const fallback = () => mockReportsByRange[range] || mockReportsByRange["30d"];
-    const result = await request(`/reports/summary?range=${encodeURIComponent(range)}`, {}, fallback);
-    return result.summary ?? result;
+    const days = range === "7d" ? 7 : range === "90d" ? 90 : 30;
+    const now = new Date();
+    const fromDate = new Date(now.getTime() - days * 86400000);
+    const qs = `from=${encodeURIComponent(toIsoDate(fromDate))}&to=${encodeURIComponent(toIsoDate(now))}`;
+
+    try {
+        const [projectRes, userRes, demandRes, revenueRes, reviewsRes] = await Promise.all([
+            request(`/reports/project-activity?${qs}`),
+            request(`/reports/user-activity?${qs}`),
+            request(`/reports/skill-service-demand?${qs}`),
+            request(`/reports/revenue?${qs}`),
+            request("/reviews?limit=50").catch(() => ({ data: [] })),
+        ]);
+
+        const projectData = projectRes.data ?? projectRes;
+        const userData = userRes.data ?? userRes;
+        const demandData = demandRes.data ?? demandRes;
+        const revenueData = revenueRes.data ?? revenueRes;
+        const reviewItems = Array.isArray(reviewsRes.data) ? reviewsRes.data : [];
+
+        const revSummary = revenueData.summary ?? {};
+        const paidRevenue = Number(revSummary.totalRevenue || 0);
+        const pendingAmount = Number(revSummary.pendingAmount || 0);
+        const grossVolume = paidRevenue + pendingAmount;
+
+        const byStatus = Array.isArray(projectData.byStatus) ? projectData.byStatus : [];
+        const activeProjects = byStatus
+            .filter((item) => item.status === "open" || item.status === "in_progress")
+            .reduce((sum, item) => sum + Number(item.count || 0), 0);
+
+        const topFreelancers = Array.isArray(userData.topFreelancers) ? userData.topFreelancers : [];
+        const completedAssignments = topFreelancers.reduce(
+            (sum, item) => sum + Number(item.completedAssignments || 0),
+            0,
+        );
+
+        const proposalsPerUser = Array.isArray(userData.proposalsPerUser) ? userData.proposalsPerUser : [];
+        const totalProposals = proposalsPerUser.reduce((sum, item) => sum + Number(item.totalProposals || 0), 0);
+        const acceptedProposals = proposalsPerUser.reduce(
+            (sum, item) => sum + Number(item.acceptedProposals || 0),
+            0,
+        );
+        const proposalAcceptanceRate =
+            totalProposals > 0 ? Math.round((acceptedProposals / totalProposals) * 100) : 0;
+
+        const avgFromReviews =
+            reviewItems.length > 0
+                ? reviewItems.reduce((sum, item) => sum + Number(item.Rating ?? item.rating ?? 0), 0) /
+                  reviewItems.length
+                : 0;
+
+        const monthlyVolume = (revenueData.revenuePerMonth || []).map((row) => ({
+            label: row.month,
+            volume: Number(row.revenue || 0),
+            payouts: Number(row.revenue || 0),
+        }));
+
+        const categoryTotals = new Map();
+        for (const entry of [...(demandData.topSkills || []), ...(demandData.topServices || [])]) {
+            const name = entry.categoryName || "Other";
+            const current = categoryTotals.get(name) || { name, projects: 0, volume: 0 };
+            current.projects += Number(entry.requestCount || 0);
+            categoryTotals.set(name, current);
+        }
+        const totalDemandCount = Array.from(categoryTotals.values()).reduce(
+            (sum, item) => sum + item.projects,
+            0,
+        );
+        const categories = Array.from(categoryTotals.values()).map((item) => ({
+            ...item,
+            share: totalDemandCount > 0 ? Math.round((item.projects / totalDemandCount) * 100) : 0,
+        }));
+
+        return {
+            range,
+            grossVolume,
+            netRevenue: Math.round(paidRevenue * 0.05),
+            activeProjects,
+            completedAssignments,
+            proposalAcceptanceRate,
+            averageRating: Number(avgFromReviews.toFixed(1)),
+            avgCompletionDays: null,
+            monthlyVolume,
+            categories,
+        };
+    } catch (error) {
+        if (error.status) throw error;
+        return mockReportsByRange[range] || mockReportsByRange["30d"];
+    }
 }

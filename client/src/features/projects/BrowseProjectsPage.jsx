@@ -27,40 +27,39 @@ const STATUS_FILTERS = [
 export default function BrowseProjectsPage({ mineOnly = false }) {
     const { user } = useAuth();
     const [searchParams, setSearchParams] = useSearchParams();
-    const [projects, setProjects] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState("");
-    const [query, setQuery] = useState(() => searchParams.get("q") || "");
+    const [loadState, setLoadState] = useState({
+        loadedMine: null,
+        projects: [],
+        error: "",
+    });
     const [category, setCategory] = useState("All");
     const [statusFilter, setStatusFilter] = useState(mineOnly ? "all" : "open");
     const [budgetType, setBudgetType] = useState("all");
     const [sortBy, setSortBy] = useState("newest");
 
-    useEffect(() => {
-        const paramQuery = searchParams.get("q") || "";
-        if (paramQuery !== query) {
-            setQuery(paramQuery);
-        }
-        // Sync only when URL search param changes externally
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchParams]);
+    const query = searchParams.get("q") || "";
+    const targetMine = Boolean(mineOnly);
+    const loading = loadState.loadedMine !== targetMine;
+    const { projects, error } = loadState;
 
     useEffect(() => {
         let active = true;
-        setLoading(true);
-        setError("");
-
         getProjects({ mine: mineOnly })
             .then((data) => {
                 if (!active) return;
-                setProjects(Array.isArray(data) ? data : []);
+                setLoadState({
+                    loadedMine: Boolean(mineOnly),
+                    projects: Array.isArray(data) ? data : [],
+                    error: "",
+                });
             })
             .catch((err) => {
                 if (!active) return;
-                setError(err.message || "Could not load projects.");
-            })
-            .finally(() => {
-                if (active) setLoading(false);
+                setLoadState({
+                    loadedMine: Boolean(mineOnly),
+                    projects: [],
+                    error: err.message || "Could not load projects.",
+                });
             });
 
         return () => {
@@ -106,19 +105,17 @@ export default function BrowseProjectsPage({ mineOnly = false }) {
             if (sortBy === "proposals") return Number(b.proposalsCount || 0) - Number(a.proposalsCount || 0);
             return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
         });
-    }, [projects, mineOnly, user?.userId, category, statusFilter, budgetType, query, sortBy]);
+    }, [projects, mineOnly, user, category, statusFilter, budgetType, query, sortBy]);
 
     function handleQueryChange(value) {
-        setQuery(value);
-        if (value.trim()) {
-            setSearchParams({ q: value });
+        if (value) {
+            setSearchParams({ q: value }, { replace: true });
         } else {
-            setSearchParams({});
+            setSearchParams({}, { replace: true });
         }
     }
 
     function resetFilters() {
-        setQuery("");
         setCategory("All");
         setStatusFilter(mineOnly ? "all" : "open");
         setBudgetType("all");
@@ -305,7 +302,7 @@ export default function BrowseProjectsPage({ mineOnly = false }) {
                                         </span>
                                         <StatusBadge status={project.status} />
                                         <span className="text-xs text-slate-400">
-                                            Posted {new Date(project.createdAt || Date.now()).toLocaleDateString()}
+                                            Posted {project.createdAt ? new Date(project.createdAt).toLocaleDateString() : "-"}
                                         </span>
                                     </div>
                                     <Link

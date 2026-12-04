@@ -14,32 +14,63 @@ import ConfirmModal from "../../components/ConfirmModal";
 import StatusBadge from "../../components/StatusBadge";
 import { useAuth } from "../../context/AuthContext";
 import { formatCurrencyAmount } from "../projects/projects.api";
-import { createPayment, getPayments, refundPayment, releasePayment } from "./paymentsReviews.api";
+import { getMyAssignments } from "../proposals-assignments/proposalAssignments.api";
+import {
+    cancelPayment,
+    createPayment,
+    getPayments,
+    refundPayment,
+    releasePayment,
+} from "./paymentsReviews.api";
 
 const STATUS_TABS = [
     { value: "all", label: "All transactions" },
     { value: "pending", label: "In escrow" },
-    { value: "completed", label: "Released" },
-    { value: "cancelled", label: "Refunded / Cancelled" },
+    { value: "paid", label: "Released" },
+    { value: "refunded", label: "Refunded / Failed" },
 ];
+
+const isReleasedStatus = (status) => ["paid", "completed"].includes(String(status || "").toLowerCase());
+const isClosedStatus = (status) => ["refunded", "failed", "cancelled"].includes(String(status || "").toLowerCase());
+
+function normalizeAssignmentOption(raw) {
+    const id = raw?.id ?? raw?.AssignmentID ?? "";
+    const projectId = raw?.projectId ?? raw?.ProjectID ?? "";
+    return {
+        id: /^\d+$/.test(String(id)) ? Number(id) : id,
+        projectId: /^\d+$/.test(String(projectId)) ? Number(projectId) : projectId,
+        projectTitle: raw?.projectTitle ?? raw?.ProjectTitle ?? `Assignment #${id}`,
+        freelancerName: raw?.freelancerName ?? raw?.FreelancerName ?? "Assigned freelancer",
+        agreedAmount: Number(raw?.agreedAmount ?? raw?.AgreedAmount ?? 500),
+        currency: raw?.currency ?? raw?.CurrencyCode ?? "USD",
+        status: String(raw?.status ?? raw?.AssignmentStatus ?? "in_progress").toLowerCase(),
+    };
+}
 
 export default function PaymentsPage({ onNotify }) {
     const { user } = useAuth();
     const [payments, setPayments] = useState([]);
+    const [assignments, setAssignments] = useState([]);
     const [loading, setLoading] = useState(true);
     const [statusFilter, setStatusFilter] = useState("all");
     const [query, setQuery] = useState("");
 
     const [releaseTarget, setReleaseTarget] = useState(null);
+    const [cancelTarget, setCancelTarget] = useState(null);
     const [refundTarget, setRefundTarget] = useState(null);
     const [actionBusy, setActionBusy] = useState(false);
 
     const [fundModalOpen, setFundModalOpen] = useState(false);
     const [fundBusy, setFundBusy] = useState(false);
+    const [selectedAssignmentId, setSelectedAssignmentId] = useState("");
+    const [fundAmount, setFundAmount] = useState("500");
+    const [fundCurrency, setFundCurrency] = useState("USD");
+
+    const isClientOrAdmin = user?.role === "client" || user?.role === "admin";
+    const isAdmin = user?.role === "admin";
 
     useEffect(() => {
         let active = true;
-        setLoading(true);
         getPayments()
             .then((data) => {
                 if (active) setPayments(Array.isArray(data) ? data : []);
@@ -55,17 +86,39 @@ export default function PaymentsPage({ onNotify }) {
         };
     }, []);
 
-    const isClientOrAdmin = user?.role === "client" || user?.role === "admin";
+    useEffect(() => {
+        if (!isClientOrAdmin) return undefined;
+        let active = true;
+        getMyAssignments()
+            .then((data) => {
+                if (!active) return;
+                const list = (Array.isArray(data) ? data : [])
+                    .map(normalizeAssignmentOption)
+                    .filter((item) => item.id && item.projectId && item.status !== "cancelled");
+                setAssignments(list);
+                if (list.length > 0) {
+                    setSelectedAssignmentId(String(list[0].id));
+                    setFundAmount(String(list[0].agreedAmount || 500));
+                    setFundCurrency(list[0].currency || "USD");
+                }
+            })
+            .catch(() => {
+                if (active) setAssignments([]);
+            });
+        return () => {
+            active = false;
+        };
+    }, [isClientOrAdmin]);
 
     const totals = useMemo(() => {
         const released = payments
-            .filter((item) => item.status === "completed")
+            .filter((item) => isReleasedStatus(item.status))
             .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const escrow = payments
-            .filter((item) => item.status === "pending")
+            .filter((item) => String(item.status || "").toLowerCase() === "pending")
             .reduce((sum, item) => sum + Number(item.amount || 0), 0);
         const fees = payments
-            .filter((item) => item.status === "completed")
+            .filter((item) => isReleasedStatus(item.status))
             .reduce((sum, item) => sum + Number(item.platformFee || 0), 0);
         const net = Math.max(0, released - fees);
         return { released, escrow, fees, net };
@@ -74,9 +127,12 @@ export default function PaymentsPage({ onNotify }) {
     const filteredPayments = useMemo(() => {
         const needle = query.trim().toLowerCase();
         return payments.filter((item) => {
-            if (statusFilter !== "all" && item.status?.toLowerCase() !== statusFilter) return false;
+            const st = String(item.status || "").toLowerCase();
+            if (statusFilter === "pending" && st !== "pending") return false;
+            if (statusFilter === "paid" && !isReleasedStatus(st)) return false;
+            if (statusFilter === "refunded" && !isClosedStatus(st)) return false;
             if (!needle) return true;
-            return `${item.id} ${item.projectTitle} ${item.milestoneTitle} ${item.clientName} ${item.freelancerName}`
+            return `${item.id} ${item.projectTitle} ${item.milestoneTitle} ${item.transactionRef || ""} ${item.clientName} ${item.freelancerName}`
                 .toLowerCase()
                 .includes(needle);
         });
@@ -89,8 +145,13 @@ export default function PaymentsPage({ onNotify }) {
             const updated = await releasePayment(releaseTarget.id);
             setPayments((current) =>
                 current.map((item) =>
-                    item.id === releaseTarget.id
-                        ? { ...item, ...updated, status: "completed", releasedAt: new Date().toISOString() }
+                    String(item.id) === String(releaseTarget.id)
+                        ? {
+                              ...item,
+                              ...updated,
+                              status: updated?.status || "paid",
+                              releasedAt: updated?.releasedAt || new Date().toISOString(),
+                          }
                         : item,
                 ),
             );
@@ -103,6 +164,27 @@ export default function PaymentsPage({ onNotify }) {
         }
     }
 
+    async function handleCancelPending() {
+        if (!cancelTarget) return;
+        setActionBusy(true);
+        try {
+            const updated = await cancelPayment(cancelTarget.id);
+            setPayments((current) =>
+                current.map((item) =>
+                    String(item.id) === String(cancelTarget.id)
+                        ? { ...item, ...updated, status: updated?.status || "failed" }
+                        : item,
+                ),
+            );
+            setCancelTarget(null);
+            onNotify?.("Pending escrow payment cancelled.", "info");
+        } catch (err) {
+            onNotify?.(err.message || "Could not cancel payment.", "error");
+        } finally {
+            setActionBusy(false);
+        }
+    }
+
     async function handleRefund() {
         if (!refundTarget) return;
         setActionBusy(true);
@@ -110,11 +192,13 @@ export default function PaymentsPage({ onNotify }) {
             const updated = await refundPayment(refundTarget.id);
             setPayments((current) =>
                 current.map((item) =>
-                    item.id === refundTarget.id ? { ...item, ...updated, status: "cancelled" } : item,
+                    String(item.id) === String(refundTarget.id)
+                        ? { ...item, ...updated, status: updated?.status || "refunded" }
+                        : item,
                 ),
             );
             setRefundTarget(null);
-            onNotify?.("Payment refunded and cancelled.", "info");
+            onNotify?.("Payment refunded.", "info");
         } catch (err) {
             onNotify?.(err.message || "Could not refund payment.", "error");
         } finally {
@@ -122,8 +206,23 @@ export default function PaymentsPage({ onNotify }) {
         }
     }
 
+    function handleAssignmentChange(nextId) {
+        setSelectedAssignmentId(nextId);
+        const match = assignments.find((item) => String(item.id) === String(nextId));
+        if (match) {
+            setFundAmount(String(match.agreedAmount || 500));
+            setFundCurrency(match.currency || "USD");
+        }
+    }
+
     async function handleCreateEscrow(event) {
         event.preventDefault();
+        const assignment = assignments.find((item) => String(item.id) === String(selectedAssignmentId));
+        if (!assignment) {
+            onNotify?.("Select an active assignment before funding escrow.", "error");
+            return;
+        }
+
         const form = new FormData(event.currentTarget);
         const amount = Number(form.get("amount"));
         if (Number.isNaN(amount) || amount <= 0) {
@@ -131,16 +230,21 @@ export default function PaymentsPage({ onNotify }) {
             return;
         }
 
+        const transactionRef = (form.get("transactionRef") || "").toString().trim();
+        const paymentMethod = form.get("paymentMethod").toString();
+
         setFundBusy(true);
         try {
             const created = await createPayment({
-                projectTitle: form.get("projectTitle").toString().trim(),
-                milestoneTitle: form.get("milestoneTitle").toString().trim(),
-                freelancerName: form.get("freelancerName").toString().trim(),
-                clientName: user?.displayName || "Jordan Lee",
+                projectId: assignment.projectId,
+                assignmentId: assignment.id,
+                projectTitle: assignment.projectTitle,
+                freelancerName: assignment.freelancerName,
+                clientName: user?.displayName || "Client",
                 amount,
                 currency: form.get("currency").toString(),
-                method: form.get("method").toString(),
+                paymentMethod,
+                ...(transactionRef ? { transactionRef } : {}),
             });
             setPayments((current) => [created, ...current]);
             setFundModalOpen(false);
@@ -313,7 +417,7 @@ export default function PaymentsPage({ onNotify }) {
                                         </td>
                                         <td className="px-4 py-4 text-xs text-slate-500">{payment.method}</td>
                                         <td className="px-4 py-4 text-xs text-slate-500">
-                                            {new Date(payment.createdAt || Date.now()).toLocaleDateString()}
+                                            {payment.createdAt ? new Date(payment.createdAt).toLocaleDateString() : "-"}
                                         </td>
                                         <td className="px-4 py-4 font-bold text-slate-900">
                                             {formatCurrencyAmount(payment.amount, payment.currency)}
@@ -343,12 +447,21 @@ export default function PaymentsPage({ onNotify }) {
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            onClick={() => setRefundTarget(payment)}
+                                                            onClick={() => setCancelTarget(payment)}
                                                             className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
                                                         >
-                                                            Refund
+                                                            Cancel
                                                         </button>
                                                     </>
+                                                )}
+                                                {isAdmin && isReleasedStatus(payment.status) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setRefundTarget(payment)}
+                                                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                                                    >
+                                                        Refund
+                                                    </button>
                                                 )}
                                             </div>
                                         </td>
@@ -371,9 +484,20 @@ export default function PaymentsPage({ onNotify }) {
             />
 
             <ConfirmModal
+                open={Boolean(cancelTarget)}
+                title="Cancel pending escrow payment?"
+                message={`This will cancel payment #${cancelTarget?.id} for ${formatCurrencyAmount(cancelTarget?.amount, cancelTarget?.currency)}.`}
+                confirmLabel="Cancel payment"
+                destructive
+                loading={actionBusy}
+                onConfirm={handleCancelPending}
+                onCancel={() => setCancelTarget(null)}
+            />
+
+            <ConfirmModal
                 open={Boolean(refundTarget)}
-                title="Refund & cancel escrow payment?"
-                message={`This will cancel ${refundTarget?.id} and return ${formatCurrencyAmount(refundTarget?.amount, refundTarget?.currency)} to your payment method.`}
+                title="Refund released payment?"
+                message={`This will refund ${formatCurrencyAmount(refundTarget?.amount, refundTarget?.currency)} for payment #${refundTarget?.id}.`}
                 confirmLabel="Confirm refund"
                 destructive
                 loading={actionBusy}
@@ -412,30 +536,34 @@ export default function PaymentsPage({ onNotify }) {
                         </div>
 
                         <form onSubmit={handleCreateEscrow} className="mt-5 space-y-4">
+                            {assignments.length === 0 ? (
+                                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-800">
+                                    No active assignments found. Accept a proposal on one of your projects before funding a milestone.
+                                </div>
+                            ) : (
+                                <label className="block">
+                                    <span className="mb-1.5 block text-sm font-medium text-slate-700">Project assignment</span>
+                                    <select
+                                        name="assignmentId"
+                                        required
+                                        value={selectedAssignmentId}
+                                        onChange={(event) => handleAssignmentChange(event.target.value)}
+                                        className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500"
+                                    >
+                                        {assignments.map((item) => (
+                                            <option key={item.id} value={String(item.id)}>
+                                                {item.projectTitle} - {item.freelancerName} ({formatCurrencyAmount(item.agreedAmount, item.currency)})
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                            )}
                             <label className="block">
-                                <span className="mb-1.5 block text-sm font-medium text-slate-700">Project title</span>
+                                <span className="mb-1.5 block text-sm font-medium text-slate-700">Transaction reference (optional)</span>
                                 <input
-                                    name="projectTitle"
-                                    required
-                                    placeholder="e.g., Webflow marketing site refresh"
-                                    className="h-11 w-full rounded-xl border border-slate-200 px-3.5 text-sm outline-none focus:border-teal-500"
-                                />
-                            </label>
-                            <label className="block">
-                                <span className="mb-1.5 block text-sm font-medium text-slate-700">Milestone description</span>
-                                <input
-                                    name="milestoneTitle"
-                                    required
-                                    placeholder="e.g., Milestone 1 — Wireframes & Architecture"
-                                    className="h-11 w-full rounded-xl border border-slate-200 px-3.5 text-sm outline-none focus:border-teal-500"
-                                />
-                            </label>
-                            <label className="block">
-                                <span className="mb-1.5 block text-sm font-medium text-slate-700">Freelancer name</span>
-                                <input
-                                    name="freelancerName"
-                                    required
-                                    defaultValue="Alex Morgan"
+                                    name="transactionRef"
+                                    maxLength={200}
+                                    placeholder="e.g., TXN-MILESTONE-1"
                                     className="h-11 w-full rounded-xl border border-slate-200 px-3.5 text-sm outline-none focus:border-teal-500"
                                 />
                             </label>
@@ -446,8 +574,10 @@ export default function PaymentsPage({ onNotify }) {
                                         name="amount"
                                         type="number"
                                         min="1"
+                                        step="0.01"
                                         required
-                                        defaultValue="500"
+                                        value={fundAmount}
+                                        onChange={(event) => setFundAmount(event.target.value)}
                                         className="h-11 w-full rounded-xl border border-slate-200 px-3.5 text-sm outline-none focus:border-teal-500"
                                     />
                                 </label>
@@ -455,6 +585,8 @@ export default function PaymentsPage({ onNotify }) {
                                     <span className="mb-1.5 block text-sm font-medium text-slate-700">Currency</span>
                                     <select
                                         name="currency"
+                                        value={fundCurrency}
+                                        onChange={(event) => setFundCurrency(event.target.value)}
                                         className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500"
                                     >
                                         <option value="USD">USD</option>
@@ -466,19 +598,20 @@ export default function PaymentsPage({ onNotify }) {
                             <label className="block">
                                 <span className="mb-1.5 block text-sm font-medium text-slate-700">Payment method</span>
                                 <select
-                                    name="method"
+                                    name="paymentMethod"
                                     className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500"
                                 >
-                                    <option value="Escrow Card •••• 4242">Escrow Card •••• 4242</option>
-                                    <option value="ACH Bank Transfer">ACH Bank Transfer</option>
+                                    <option value="card">Credit / Debit Card</option>
+                                    <option value="bank_transfer">Bank Transfer</option>
+                                    <option value="paypal">PayPal</option>
                                 </select>
                             </label>
                             <button
                                 type="submit"
-                                disabled={fundBusy}
+                                disabled={fundBusy || assignments.length === 0}
                                 className="w-full rounded-xl bg-teal-600 px-4 py-3 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
                             >
-                                {fundBusy ? "Funding…" : "Deposit to escrow"}
+                                {fundBusy ? "Funding..." : "Deposit to escrow"}
                             </button>
                         </form>
                     </section>

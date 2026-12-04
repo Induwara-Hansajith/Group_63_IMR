@@ -15,11 +15,27 @@ export default function ReviewModal({ open, assignment, onClose, onSubmitted, on
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
 
+    const resolvedAssignmentId = assignment?.id ?? assignment?.AssignmentID;
+    const resolvedProjectId = assignment?.projectId ?? assignment?.ProjectID;
+    const resolvedProjectTitle = assignment?.projectTitle ?? assignment?.ProjectTitle ?? "";
+    const resolvedFreelancerId = assignment?.freelancerId ?? assignment?.FreelancerID;
+    const resolvedClientId = assignment?.clientId ?? assignment?.ClientID;
+    const resolvedFreelancerName = assignment?.freelancerName ?? assignment?.FreelancerName;
+    const resolvedClientName =
+        assignment?.clientName ?? assignment?.ClientContactName ?? assignment?.ClientOrganization;
+
+    function handleClose() {
+        setError("");
+        onClose?.();
+    }
+
     useEffect(() => {
         if (!open) return undefined;
-        setError("");
         function handleKeyDown(event) {
-            if (event.key === "Escape" && !busy) onClose?.();
+            if (event.key === "Escape" && !busy) {
+                setError("");
+                onClose?.();
+            }
         }
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
@@ -29,13 +45,17 @@ export default function ReviewModal({ open, assignment, onClose, onSubmitted, on
 
     const targetName =
         user?.role === "client"
-            ? assignment?.freelancerName || "the freelancer"
-            : assignment?.clientName || "the client";
+            ? resolvedFreelancerName || "the freelancer"
+            : resolvedClientName || "the client";
 
     async function handleSubmit(event) {
         event.preventDefault();
         setError("");
 
+        if (!resolvedProjectId) {
+            setError("Missing project reference for this review.");
+            return;
+        }
         if (!rating || rating < 1) {
             setError("Please select an overall star rating.");
             return;
@@ -48,12 +68,12 @@ export default function ReviewModal({ open, assignment, onClose, onSubmitted, on
         setBusy(true);
         try {
             const created = await submitReview({
-                assignmentId: assignment?.id,
-                projectId: assignment?.projectId,
-                projectTitle: assignment?.projectTitle,
+                assignmentId: resolvedAssignmentId,
+                projectId: resolvedProjectId,
+                projectTitle: resolvedProjectTitle,
                 reviewerId: user?.userId || "demo-user",
                 reviewerName: user?.displayName || "Marketplace Member",
-                revieweeId: user?.role === "client" ? assignment?.freelancerId : assignment?.clientId,
+                revieweeId: user?.role === "client" ? resolvedFreelancerId : resolvedClientId,
                 revieweeName: targetName,
                 rating,
                 communication,
@@ -78,7 +98,7 @@ export default function ReviewModal({ open, assignment, onClose, onSubmitted, on
         <div
             className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm"
             onMouseDown={(event) => {
-                if (event.target === event.currentTarget && !busy) onClose?.();
+                if (event.target === event.currentTarget && !busy) handleClose();
             }}
         >
             <section
@@ -95,13 +115,13 @@ export default function ReviewModal({ open, assignment, onClose, onSubmitted, on
                         <h2 id="review-modal-title" className="mt-2.5 text-xl font-bold text-slate-900">
                             Rate your experience with {targetName}
                         </h2>
-                        {assignment?.projectTitle && (
-                            <p className="mt-1 text-xs text-slate-500">{assignment.projectTitle}</p>
+                        {resolvedProjectTitle && (
+                            <p className="mt-1 text-xs text-slate-500">{resolvedProjectTitle}</p>
                         )}
                     </div>
                     <button
                         type="button"
-                        onClick={onClose}
+                        onClick={handleClose}
                         disabled={busy}
                         aria-label="Close review dialog"
                         className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
@@ -163,7 +183,7 @@ export default function ReviewModal({ open, assignment, onClose, onSubmitted, on
                     <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
                         <button
                             type="button"
-                            onClick={onClose}
+                            onClick={handleClose}
                             disabled={busy}
                             className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                         >

@@ -71,7 +71,7 @@ async function getMyProposalsHandler(req, res){
         if (req.user.role !== "freelancer"){
             return res.status(403).json({ error: "Only freelancers can view their proposals." });
         }
-        const proposals = await service.getMyProposals(req.user.userid);
+        const proposals = await service.getMyProposals({ userId: req.user.userid, role: req.user.role });
         return res.json({ proposals });
     }catch(err){
         return handleError(res, err);

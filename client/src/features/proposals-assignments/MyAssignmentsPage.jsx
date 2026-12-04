@@ -18,23 +18,31 @@ const STATUS_TABS = [
 
 export default function MyAssignmentsPage({ onNotify }) {
     const { user } = useAuth();
-    const [assignments, setAssignments] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [loadState, setLoadState] = useState({
+        loaded: false,
+        assignments: [],
+    });
     const [statusFilter, setStatusFilter] = useState("all");
     const [reviewTarget, setReviewTarget] = useState(null);
 
+    const loading = !loadState.loaded;
+    const assignments = loadState.assignments;
+
+    function setAssignments(updater) {
+        setLoadState((prev) => ({
+            ...prev,
+            assignments: typeof updater === "function" ? updater(prev.assignments) : updater,
+        }));
+    }
+
     useEffect(() => {
         let active = true;
-        setLoading(true);
         getMyAssignments()
             .then((data) => {
-                if (active) setAssignments(Array.isArray(data) ? data : []);
+                if (active) setLoadState({ loaded: true, assignments: Array.isArray(data) ? data : [] });
             })
             .catch(() => {
-                if (active) setAssignments([]);
-            })
-            .finally(() => {
-                if (active) setLoading(false);
+                if (active) setLoadState({ loaded: true, assignments: [] });
             });
         return () => {
             active = false;
@@ -112,11 +120,16 @@ export default function MyAssignmentsPage({ onNotify }) {
                     filtered.map((assignment) => {
                         const milestones = assignment.milestones || [];
                         const doneCount = milestones.filter((m) => m.completed).length;
+                        const statusProgressMap = {
+                            completed: 100,
+                            submitted: 80,
+                            in_progress: 50,
+                            assigned: 15,
+                            cancelled: 0,
+                        };
                         const progress = milestones.length
                             ? Math.round((doneCount / milestones.length) * 100)
-                            : assignment.status === "completed"
-                              ? 100
-                              : 25;
+                            : (statusProgressMap[assignment.status] ?? 25);
                         const counterparty =
                             user?.role === "client" ? assignment.freelancerName : assignment.clientName;
 
@@ -149,7 +162,9 @@ export default function MyAssignmentsPage({ onNotify }) {
                                     <div className="mt-5">
                                         <div className="flex items-center justify-between text-xs font-medium text-slate-500">
                                             <span>
-                                                Milestones ({doneCount}/{milestones.length || 1})
+                                                {milestones.length
+                                                    ? `Milestones (${doneCount}/${milestones.length})`
+                                                    : "Assignment progress"}
                                             </span>
                                             <span className="font-semibold text-slate-700">{progress}%</span>
                                         </div>

@@ -44,7 +44,7 @@ export default function DashboardPage() {
           <p className="mt-2 max-w-2xl text-sm leading-6 text-teal-50">
             {user
               ? `Signed in as ${user.email || "active member"} (${role}).`
-              : "Sign in or switch a demo role in the header to explore your workspace."}
+              : "Sign in or create an account to explore your workspace."}
           </p>
         </div>
 

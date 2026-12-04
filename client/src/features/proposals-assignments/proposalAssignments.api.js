@@ -15,7 +15,7 @@ async function request(path, options = {}, fallback) {
         ...options,
         headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `bearer ${token}` } : {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             ...options.headers,
         },
     }).catch(() => null);
@@ -26,7 +26,7 @@ async function request(path, options = {}, fallback) {
     }
 
     const raw = await response.text();
-    let data = {};
+    let data;
     try {
         data = raw ? JSON.parse(raw) : {};
     } catch {
@@ -177,13 +177,139 @@ let mockAssignments = [
     },
 ];
 
+function toEntityId(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const text = String(value).trim();
+    return /^\d+$/.test(text) ? Number(text) : text;
+}
+
+function normalizeProposal(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+    const ratingRaw = raw.freelancerRating ?? raw.FreelancerAverageRating;
+
+    return {
+        id: toEntityId(raw.id ?? raw.ProposalID),
+        projectId: toEntityId(raw.projectId ?? raw.ProjectID),
+        projectTitle: raw.projectTitle ?? raw.ProjectTitle ?? "",
+        projectStatus: raw.projectStatus ?? raw.ProjectStatus ?? null,
+        projectDeadline: raw.projectDeadline ?? raw.ProjectDeadline ?? null,
+        clientName: raw.clientName ?? raw.ClientOrganization ?? raw.ClientContactName ?? "",
+        freelancerId: toEntityId(raw.freelancerId ?? raw.FreelancerID),
+        freelancerName: raw.freelancerName ?? raw.FreelancerName ?? "",
+        freelancerHeadline:
+            raw.freelancerHeadline ??
+            (raw.ExperienceYears != null
+                ? `${raw.ExperienceYears} years AI experience`
+                : "Marketplace freelancer"),
+        freelancerRating:
+            ratingRaw === null || ratingRaw === undefined || ratingRaw === ""
+                ? null
+                : Number(ratingRaw),
+        portfolioUrl: raw.portfolioUrl ?? raw.PortfolioURL ?? "",
+        bidAmount: Number(raw.bidAmount ?? raw.ProposedAmount ?? 0),
+        currency: raw.currency ?? raw.CurrencyCode ?? "USD",
+        estimatedDays: raw.estimatedDays ?? raw.EstimatedDays ?? null,
+        coverLetter: raw.coverLetter ?? raw.CoverLetter ?? "",
+        status: String(raw.status ?? raw.ProposalStatus ?? raw.Status ?? "pending").toLowerCase(),
+        createdAt: raw.createdAt ?? raw.SubmittedAt ?? null,
+        assignmentId: toEntityId(raw.assignmentId ?? raw.AssignmentID),
+        ...(raw.mock ? { mock: true } : {}),
+    };
+}
+
+function buildAssignmentTimeline(raw, status) {
+    if (Array.isArray(raw.timeline)) return raw.timeline;
+    const entries = [];
+    const key = raw.AssignmentID ?? raw.id ?? "1";
+    const assignedAt = raw.assignedAt ?? raw.AssignedAt;
+    const startedAt = raw.startedAt ?? raw.StartedAt;
+    const completedAt = raw.completedAt ?? raw.CompletedAt;
+
+    if (assignedAt) {
+        entries.push({
+            id: `assigned-${key}`,
+            label: "Proposal accepted & assignment created",
+            at: assignedAt,
+        });
+    }
+    if (startedAt) {
+        entries.push({
+            id: `started-${key}`,
+            label: "Work started on assignment",
+            at: startedAt,
+        });
+    }
+    if (completedAt) {
+        entries.push({
+            id: `completed-${key}`,
+            label: "Deliverables approved & assignment completed",
+            at: completedAt,
+        });
+    } else if (status === "submitted") {
+        entries.push({
+            id: `submitted-${key}`,
+            label: "Deliverables submitted for client review",
+            at: startedAt || assignedAt || null,
+        });
+    } else if (status === "cancelled") {
+        entries.push({
+            id: `cancelled-${key}`,
+            label: "Assignment cancelled",
+            at: startedAt || assignedAt || null,
+        });
+    }
+    return entries;
+}
+
+function normalizeAssignment(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+    const status = String(raw.status ?? raw.AssignmentStatus ?? raw.Status ?? "assigned").toLowerCase();
+
+    return {
+        id: toEntityId(raw.id ?? raw.AssignmentID),
+        projectId: toEntityId(raw.projectId ?? raw.ProjectID),
+        projectTitle: raw.projectTitle ?? raw.ProjectTitle ?? "",
+        projectDescription: raw.projectDescription ?? raw.ProjectDescription ?? "",
+        projectStatus: raw.projectStatus ?? raw.ProjectStatus ?? null,
+        proposalId: toEntityId(raw.proposalId ?? raw.ProposalID),
+        clientId: toEntityId(raw.clientId ?? raw.ClientID),
+        clientName: raw.clientName ?? raw.ClientOrganization ?? raw.ClientContactName ?? "",
+        freelancerId: toEntityId(raw.freelancerId ?? raw.FreelancerID),
+        freelancerName: raw.freelancerName ?? raw.FreelancerName ?? "",
+        agreedAmount: Number(raw.agreedAmount ?? raw.AgreedAmount ?? 0),
+        currency: raw.currency ?? raw.CurrencyCode ?? "USD",
+        estimatedDays: raw.estimatedDays ?? raw.EstimatedDays ?? null,
+        status,
+        dueDate: raw.dueDate ?? raw.ProjectDeadline ?? null,
+        assignedAt: raw.assignedAt ?? raw.AssignedAt ?? null,
+        startedAt: raw.startedAt ?? raw.StartedAt ?? null,
+        completedAt: raw.completedAt ?? raw.CompletedAt ?? null,
+        coverLetter: raw.coverLetter ?? raw.CoverLetter ?? "",
+        deliverableNote: raw.deliverableNote ?? "",
+        deliverableUrl: raw.deliverableUrl ?? raw.FreelancerPortfolioURL ?? "",
+        reviewed: Boolean(raw.reviewed),
+        milestones: Array.isArray(raw.milestones) ? raw.milestones : [],
+        timeline: buildAssignmentTimeline(raw, status),
+        ...(raw.mock ? { mock: true } : {}),
+    };
+}
+
 export async function submitProposal(projectId, payload) {
     try {
-        const result = await request(`/projects/${encodeURIComponent(projectId)}/proposals`, {
+        const body = {
+            projectId: Number(projectId),
+            coverLetter: String(payload.coverLetter || "").trim(),
+            proposedAmount: Number(payload.proposedAmount ?? payload.bidAmount),
+            currencyCode: String(payload.currencyCode ?? payload.currency ?? "USD").trim().toUpperCase(),
+            ...(payload.estimatedDays !== undefined && payload.estimatedDays !== null && payload.estimatedDays !== ""
+                ? { estimatedDays: Number(payload.estimatedDays) }
+                : {}),
+        };
+        const result = await request("/proposals", {
             method: "POST",
-            body: JSON.stringify(payload),
+            body: JSON.stringify(body),
         });
-        return result.proposal ?? result;
+        return normalizeProposal(result.proposal ?? result);
     } catch (error) {
         if (error.status) throw error;
         const created = {
@@ -195,15 +321,16 @@ export async function submitProposal(projectId, payload) {
             mock: true,
         };
         mockProposals = [created, ...mockProposals];
-        return created;
+        return normalizeProposal(created);
     }
 }
 
 export async function getMyProposals(userId) {
     const fallback = () =>
-        userId ? mockProposals.filter((item) => item.freelancerId === userId) : [...mockProposals];
+        userId ? mockProposals.filter((item) => String(item.freelancerId) === String(userId)) : [...mockProposals];
     const result = await request("/proposals/my", {}, fallback);
-    return Array.isArray(result) ? result : result.proposals ?? fallback();
+    const list = Array.isArray(result) ? result : result.proposals ?? fallback();
+    return list.map(normalizeProposal);
 }
 
 export async function withdrawProposal(proposalId) {
@@ -211,37 +338,44 @@ export async function withdrawProposal(proposalId) {
         const result = await request(`/proposals/${encodeURIComponent(proposalId)}/withdraw`, {
             method: "PATCH",
         });
-        return result.proposal ?? result;
+        return normalizeProposal(result.proposal ?? result);
     } catch (error) {
         if (error.status) throw error;
         mockProposals = mockProposals.map((item) =>
-            item.id === proposalId ? { ...item, status: "withdrawn" } : item,
+            String(item.id) === String(proposalId) ? { ...item, status: "withdrawn" } : item,
         );
-        return mockProposals.find((item) => item.id === proposalId) ?? { id: proposalId, status: "withdrawn" };
+        const found = mockProposals.find((item) => String(item.id) === String(proposalId));
+        return normalizeProposal(found ?? { id: proposalId, status: "withdrawn" });
     }
 }
 
 export async function getProjectProposals(projectId) {
-    const fallback = () => mockProposals.filter((item) => item.projectId === projectId);
-    const result = await request(`/projects/${encodeURIComponent(projectId)}/proposals`, {}, fallback);
-    return Array.isArray(result) ? result : result.proposals ?? fallback();
+    const fallback = () => mockProposals.filter((item) => String(item.projectId) === String(projectId));
+    const result = await request(`/proposals/project/${encodeURIComponent(projectId)}`, {}, fallback);
+    const list = Array.isArray(result) ? result : result.proposals ?? fallback();
+    return list.map(normalizeProposal);
 }
 
 export async function acceptProposal(proposalId) {
     try {
-        return await request(`/proposals/${encodeURIComponent(proposalId)}/accept`, {
+        const result = await request(`/proposals/${encodeURIComponent(proposalId)}/accept`, {
             method: "POST",
         });
+        return {
+            ...result,
+            proposal: result.proposal ? normalizeProposal(result.proposal) : undefined,
+            assignment: result.assignment ? normalizeAssignment(result.assignment) : null,
+        };
     } catch (error) {
         if (error.status) throw error;
-        const target = mockProposals.find((item) => item.id === proposalId);
+        const target = mockProposals.find((item) => String(item.id) === String(proposalId));
         const assignmentId = `assign-${Date.now()}`;
         let assignment = null;
 
         if (target) {
             mockProposals = mockProposals.map((item) => {
-                if (item.id === proposalId) return { ...item, status: "accepted", assignmentId };
-                if (item.projectId === target.projectId && item.status === "pending") {
+                if (String(item.id) === String(proposalId)) return { ...item, status: "accepted", assignmentId };
+                if (String(item.projectId) === String(target.projectId) && item.status === "pending") {
                     return { ...item, status: "rejected" };
                 }
                 return item;
@@ -278,8 +412,8 @@ export async function acceptProposal(proposalId) {
         }
 
         return {
-            proposal: mockProposals.find((item) => item.id === proposalId),
-            assignment,
+            proposal: normalizeProposal(mockProposals.find((item) => String(item.id) === String(proposalId))),
+            assignment: assignment ? normalizeAssignment(assignment) : null,
             mock: true,
         };
     }
@@ -287,28 +421,37 @@ export async function acceptProposal(proposalId) {
 
 export async function rejectProposal(proposalId) {
     try {
-        return await request(`/proposals/${encodeURIComponent(proposalId)}/reject`, {
-            method: "POST",
+        const result = await request(`/proposals/${encodeURIComponent(proposalId)}/reject`, {
+            method: "PATCH",
         });
+        return {
+            ...result,
+            proposal: result.proposal ? normalizeProposal(result.proposal) : undefined,
+        };
     } catch (error) {
         if (error.status) throw error;
         mockProposals = mockProposals.map((item) =>
-            item.id === proposalId ? { ...item, status: "rejected" } : item,
+            String(item.id) === String(proposalId) ? { ...item, status: "rejected" } : item,
         );
-        return { proposal: mockProposals.find((item) => item.id === proposalId), mock: true };
+        return {
+            proposal: normalizeProposal(mockProposals.find((item) => String(item.id) === String(proposalId))),
+            mock: true,
+        };
     }
 }
 
 export async function getMyAssignments() {
     const result = await request("/assignments/my", {}, () => [...mockAssignments]);
-    return Array.isArray(result) ? result : result.assignments ?? [...mockAssignments];
+    const list = Array.isArray(result) ? result : result.assignments ?? [...mockAssignments];
+    return list.map(normalizeAssignment);
 }
 
 export async function getAssignmentById(assignmentId) {
-    const fallback = () => mockAssignments.find((item) => item.id === assignmentId) || null;
+    const fallback = () => mockAssignments.find((item) => String(item.id) === String(assignmentId)) || null;
     const result = await request(`/assignments/${encodeURIComponent(assignmentId)}`, {}, fallback);
     if (!result) return null;
-    return result.assignment ?? result;
+    const item = result.assignment ?? result;
+    return item ? normalizeAssignment(item) : null;
 }
 
 export async function updateAssignmentStatus(assignmentId, payload) {
@@ -317,11 +460,11 @@ export async function updateAssignmentStatus(assignmentId, payload) {
             method: "PATCH",
             body: JSON.stringify(payload),
         });
-        return result.assignment ?? result;
+        return normalizeAssignment(result.assignment ?? result);
     } catch (error) {
         if (error.status) throw error;
         mockAssignments = mockAssignments.map((item) => {
-            if (item.id !== assignmentId) return item;
+            if (String(item.id) !== String(assignmentId)) return item;
             const labelMap = {
                 in_progress: payload.deliverableNote || "Work moved to in progress",
                 submitted: "Deliverables submitted for client review",
@@ -343,7 +486,7 @@ export async function updateAssignmentStatus(assignmentId, payload) {
                 timeline: nextTimeline,
             };
         });
-        return mockAssignments.find((item) => item.id === assignmentId);
+        return normalizeAssignment(mockAssignments.find((item) => String(item.id) === String(assignmentId)));
     }
 }
 
@@ -353,11 +496,11 @@ export async function toggleAssignmentMilestone(assignmentId, milestoneId) {
             `/assignments/${encodeURIComponent(assignmentId)}/milestones/${encodeURIComponent(milestoneId)}`,
             { method: "PATCH" },
         );
-        return result.assignment ?? result;
+        return normalizeAssignment(result.assignment ?? result);
     } catch (error) {
         if (error.status) throw error;
         mockAssignments = mockAssignments.map((item) => {
-            if (item.id !== assignmentId) return item;
+            if (String(item.id) !== String(assignmentId)) return item;
             return {
                 ...item,
                 milestones: (item.milestones || []).map((milestone) =>
@@ -367,6 +510,6 @@ export async function toggleAssignmentMilestone(assignmentId, milestoneId) {
                 ),
             };
         });
-        return mockAssignments.find((item) => item.id === assignmentId);
+        return normalizeAssignment(mockAssignments.find((item) => String(item.id) === String(assignmentId)));
     }
 }

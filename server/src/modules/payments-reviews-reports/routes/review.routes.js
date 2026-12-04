@@ -1,5 +1,5 @@
 const express = require('express');
-const { body, param } = require('express-validator');
+const { body, param, query } = require('express-validator');
 const { authenticate } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/role.middleware');
 const { validateRequest } = require('../middleware/validate.middleware');
@@ -8,6 +8,19 @@ const reviewController = require('../controllers/review.controller');
 const router = express.Router();
 
 router.use(authenticate);
+
+router.get(
+  '/',
+  authorizeRoles('client', 'freelancer', 'admin', 'manager'),
+  [
+    query('limit')
+      .optional()
+      .isInt({ min: 1, max: 100 })
+      .withMessage('limit must be an integer between 1 and 100.'),
+  ],
+  validateRequest,
+  reviewController.getReviews
+);
 
 router.post(
   '/',

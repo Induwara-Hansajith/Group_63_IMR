@@ -87,9 +87,14 @@ async function listMyReviews(currentUser) {
   };
 }
 
+async function listRecentReviews(limit = 20) {
+  return reviewModel.listRecentReviews(limit);
+}
+
 module.exports = {
   submitReview,
   listUserReviews,
   listProjectReviews,
   listMyReviews,
+  listRecentReviews,
 };

@@ -9,23 +9,36 @@ import { formatCurrencyAmount } from "../projects/projects.api";
 import { acceptProposal, getProjectProposals, rejectProposal } from "./proposalAssignments.api";
 
 export default function ProjectProposalsPanel({ projectId, project, onAccepted, onNotify }) {
-    const [proposals, setProposals] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [loadState, setLoadState] = useState({
+        loadedProjectId: null,
+        proposals: [],
+    });
     const [acceptTarget, setAcceptTarget] = useState(null);
     const [busyId, setBusyId] = useState(null);
 
+    const loading = loadState.loadedProjectId !== String(projectId);
+    const proposals = loadState.proposals;
+
+    function setProposals(updater) {
+        setLoadState((prev) => ({
+            ...prev,
+            proposals: typeof updater === "function" ? updater(prev.proposals) : updater,
+        }));
+    }
+
     useEffect(() => {
         let active = true;
-        setLoading(true);
         getProjectProposals(projectId)
             .then((data) => {
-                if (active) setProposals(Array.isArray(data) ? data : []);
+                if (active) {
+                    setLoadState({
+                        loadedProjectId: String(projectId),
+                        proposals: Array.isArray(data) ? data : [],
+                    });
+                }
             })
             .catch(() => {
-                if (active) setProposals([]);
-            })
-            .finally(() => {
-                if (active) setLoading(false);
+                if (active) setLoadState({ loadedProjectId: String(projectId), proposals: [] });
             });
         return () => {
             active = false;
@@ -155,7 +168,8 @@ export default function ProjectProposalsPanel({ projectId, project, onAccepted, 
                                             {formatCurrencyAmount(proposal.bidAmount, proposal.currency)}
                                         </p>
                                         <p className="inline-flex items-center gap-1 text-xs text-slate-500">
-                                            <Clock3 size={12} /> {proposal.estimatedDays} days
+                                            <Clock3 size={12} />{" "}
+                                            {proposal.estimatedDays != null ? `${proposal.estimatedDays} days` : "Flexible"}
                                         </p>
                                     </div>
                                 </div>

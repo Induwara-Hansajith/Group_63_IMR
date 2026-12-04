@@ -21,30 +21,41 @@ const RANGES = [
 
 export default function ReportsAnalyticsPage({ onNotify }) {
     const [range, setRange] = useState("30d");
-    const [report, setReport] = useState(null);
-    const [reviews, setReviews] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [dataState, setDataState] = useState({
+        loadedRange: null,
+        report: null,
+        reviews: [],
+        error: "",
+    });
 
     useEffect(() => {
         let active = true;
-        setLoading(true);
-        Promise.all([getReportsSummary(range), getReviews()])
+        Promise.all([getReportsSummary(range), getReviews({ limit: 10 })])
             .then(([summaryData, reviewList]) => {
                 if (!active) return;
-                setReport(summaryData);
-                setReviews(Array.isArray(reviewList) ? reviewList : []);
+                setDataState({
+                    loadedRange: range,
+                    report: summaryData,
+                    reviews: Array.isArray(reviewList) ? reviewList : [],
+                    error: "",
+                });
             })
-            .catch(() => {
+            .catch((err) => {
                 if (!active) return;
-                setReport(null);
-            })
-            .finally(() => {
-                if (active) setLoading(false);
+                setDataState({
+                    loadedRange: range,
+                    report: null,
+                    reviews: [],
+                    error: err?.message || "Could not load analytics report.",
+                });
             });
         return () => {
             active = false;
         };
     }, [range]);
+
+    const loading = dataState.loadedRange !== range;
+    const { report, reviews, error } = dataState;
 
     const maxChartVolume = useMemo(() => {
         const items = report?.monthlyVolume || [];
@@ -62,7 +73,7 @@ export default function ReportsAnalyticsPage({ onNotify }) {
             `Completed Assignments,${report.completedAssignments}`,
             `Proposal Acceptance Rate,${report.proposalAcceptanceRate}%`,
             `Average Rating,${report.averageRating}`,
-            `Average Completion Days,${report.avgCompletionDays}`,
+            `Average Completion Days,${report.avgCompletionDays ?? "N/A"}`,
         ];
         const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
         const url = URL.createObjectURL(blob);
@@ -113,11 +124,15 @@ export default function ReportsAnalyticsPage({ onNotify }) {
                 </div>
             </header>
 
-            {loading || !report ? (
+            {loading ? (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     {Array.from({ length: 4 }, (_, idx) => (
                         <div key={idx} className="skeleton h-32 rounded-2xl" />
                     ))}
+                </div>
+            ) : error || !report ? (
+                <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
+                    {error || "Analytics report unavailable."}
                 </div>
             ) : (
                 <>
@@ -140,7 +155,10 @@ export default function ReportsAnalyticsPage({ onNotify }) {
                             {
                                 label: "Acceptance rate",
                                 value: `${report.proposalAcceptanceRate}%`,
-                                sub: `Avg completion: ${report.avgCompletionDays} days`,
+                                sub:
+                                    report.avgCompletionDays != null
+                                        ? `Avg completion: ${report.avgCompletionDays} days`
+                                        : "Proposal acceptance rate",
                                 Icon: TrendingUp,
                                 tint: "bg-emerald-50 text-emerald-700",
                             },
@@ -186,30 +204,36 @@ export default function ReportsAnalyticsPage({ onNotify }) {
                                 </div>
                             </div>
 
-                            <div className="mt-8 grid h-60 items-end gap-4" style={{ gridTemplateColumns: `repeat(${report.monthlyVolume.length}, minmax(0, 1fr))` }}>
-                                {report.monthlyVolume.map((bucket) => {
-                                    const volumePct = Math.max(8, Math.round((bucket.volume / maxChartVolume) * 100));
-                                    const payoutPct = Math.max(8, Math.round((bucket.payouts / maxChartVolume) * 100));
+                            {!(report.monthlyVolume || []).length ? (
+                                <div className="mt-8 rounded-2xl border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+                                    No paid transactions in this range.
+                                </div>
+                            ) : (
+                                <div className="mt-8 grid h-60 items-end gap-4" style={{ gridTemplateColumns: `repeat(${report.monthlyVolume.length}, minmax(0, 1fr))` }}>
+                                    {report.monthlyVolume.map((bucket) => {
+                                        const volumePct = Math.max(8, Math.round((bucket.volume / maxChartVolume) * 100));
+                                        const payoutPct = Math.max(8, Math.round((bucket.payouts / maxChartVolume) * 100));
 
-                                    return (
-                                        <div key={bucket.label} className="flex h-full flex-col items-center justify-end gap-2">
-                                            <div className="flex h-44 w-full items-end justify-center gap-1.5">
-                                                <div
-                                                    title={`Funded: ${formatCurrencyAmount(bucket.volume)}`}
-                                                    className="w-4 rounded-t-lg bg-teal-600 transition-all duration-300 sm:w-6"
-                                                    style={{ height: `${volumePct}%` }}
-                                                />
-                                                <div
-                                                    title={`Released: ${formatCurrencyAmount(bucket.payouts)}`}
-                                                    className="w-4 rounded-t-lg bg-indigo-500 transition-all duration-300 sm:w-6"
-                                                    style={{ height: `${payoutPct}%` }}
-                                                />
+                                        return (
+                                            <div key={bucket.label} className="flex h-full flex-col items-center justify-end gap-2">
+                                                <div className="flex h-44 w-full items-end justify-center gap-1.5">
+                                                    <div
+                                                        title={`Funded: ${formatCurrencyAmount(bucket.volume)}`}
+                                                        className="w-4 rounded-t-lg bg-teal-600 transition-all duration-300 sm:w-6"
+                                                        style={{ height: `${volumePct}%` }}
+                                                    />
+                                                    <div
+                                                        title={`Released: ${formatCurrencyAmount(bucket.payouts)}`}
+                                                        className="w-4 rounded-t-lg bg-indigo-500 transition-all duration-300 sm:w-6"
+                                                        style={{ height: `${payoutPct}%` }}
+                                                    />
+                                                </div>
+                                                <span className="text-xs font-medium text-slate-600">{bucket.label}</span>
                                             </div>
-                                            <span className="text-xs font-medium text-slate-600">{bucket.label}</span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </section>
 
                         <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -219,22 +243,34 @@ export default function ReportsAnalyticsPage({ onNotify }) {
                             <p className="mt-1 text-xs text-slate-500">Share of marketplace volume by specialization.</p>
 
                             <div className="mt-6 space-y-4">
-                                {(report.categories || []).map((cat) => (
-                                    <div key={cat.name}>
-                                        <div className="flex items-center justify-between text-sm">
-                                            <span className="font-semibold text-slate-800">{cat.name}</span>
-                                            <span className="text-xs text-slate-500">
-                                                {cat.projects} projects · <strong className="text-slate-800">{formatCurrencyAmount(cat.volume)}</strong>
-                                            </span>
+                                {!(report.categories || []).length ? (
+                                    <p className="text-sm text-slate-500">No skill or service demand recorded in this range.</p>
+                                ) : (
+                                    report.categories.map((cat) => (
+                                        <div key={cat.name}>
+                                            <div className="flex items-center justify-between text-sm">
+                                                <span className="font-semibold text-slate-800">{cat.name}</span>
+                                                <span className="text-xs text-slate-500">
+                                                    {cat.volume > 0 ? (
+                                                        <>
+                                                            {cat.projects} projects - <strong className="text-slate-800">{formatCurrencyAmount(cat.volume)}</strong>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            {cat.projects} request{cat.projects === 1 ? "" : "s"} - <strong className="text-slate-800">{cat.share}%</strong>
+                                                        </>
+                                                    )}
+                                                </span>
+                                            </div>
+                                            <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
+                                                <div
+                                                    className="h-full rounded-full bg-gradient-to-r from-teal-600 to-indigo-600"
+                                                    style={{ width: `${cat.share}%` }}
+                                                />
+                                            </div>
                                         </div>
-                                        <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
-                                            <div
-                                                className="h-full rounded-full bg-gradient-to-r from-teal-600 to-indigo-600"
-                                                style={{ width: `${cat.share}%` }}
-                                            />
-                                        </div>
-                                    </div>
-                                ))}
+                                    ))
+                                )}
                             </div>
                         </section>
                     </div>
@@ -256,7 +292,7 @@ export default function ReportsAnalyticsPage({ onNotify }) {
                                         <div className="flex items-center justify-between gap-2">
                                             <StarRating value={review.rating} readOnly size={15} showValue />
                                             <span className="text-xs text-slate-400">
-                                                {new Date(review.createdAt || Date.now()).toLocaleDateString()}
+                                                {review.createdAt ? new Date(review.createdAt).toLocaleDateString() : "-"}
                                             </span>
                                         </div>
                                         <p className="mt-3 text-sm font-semibold text-slate-900">{review.projectTitle}</p>

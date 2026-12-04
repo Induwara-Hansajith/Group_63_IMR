@@ -103,7 +103,7 @@ async function createSkillCategory(categoryName) {
     .input('categoryName', sql.NVarChar(100), categoryName)
     .query(`
       INSERT INTO ${TABLES.SKILL_CATEGORIES} (CategoryName)
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       VALUES (@categoryName)
     `);
 
@@ -119,7 +119,7 @@ async function updateSkillCategory(categoryId, categoryName) {
     .query(`
       UPDATE ${TABLES.SKILL_CATEGORIES}
       SET CategoryName = @categoryName
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       WHERE SkillCategoryID = @categoryId
     `);
 
@@ -133,7 +133,7 @@ async function deleteSkillCategory(categoryId) {
     .input('categoryId', sql.Int, categoryId)
     .query(`
       DELETE FROM ${TABLES.SKILL_CATEGORIES}
-      OUTPUT DELETED.
+      OUTPUT DELETED.*
       WHERE SkillCategoryID = @categoryId
     `);
 
@@ -163,7 +163,7 @@ async function createServiceCategory(categoryName) {
     .input('categoryName', sql.NVarChar(100), categoryName)
     .query(`
       INSERT INTO ${TABLES.SERVICE_CATEGORIES} (CategoryName)
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       VALUES (@categoryName)
     `);
 
@@ -179,7 +179,7 @@ async function updateServiceCategory(categoryId, categoryName) {
     .query(`
       UPDATE ${TABLES.SERVICE_CATEGORIES}
       SET CategoryName = @categoryName
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       WHERE ServiceCategoryID = @categoryId
     `);
 
@@ -193,7 +193,7 @@ async function deleteServiceCategory(categoryId) {
     .input('categoryId', sql.Int, categoryId)
     .query(`
       DELETE FROM ${TABLES.SERVICE_CATEGORIES}
-      OUTPUT DELETED.
+      OUTPUT DELETED.*
       WHERE ServiceCategoryID = @categoryId
     `);
 
@@ -230,7 +230,7 @@ async function createDispute({ projectId, raisedByUserId, subject, description }
     .query(`
       INSERT INTO ${TABLES.DISPUTES}
         (ProjectID, RaisedByUserID, Subject, Description)
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       VALUES
         (@projectId, @raisedByUserId, @subject, @description)
     `);
@@ -309,7 +309,7 @@ async function updateDisputeStatus(disputeId, status) {
           WHEN @status IN (N'resolved', N'closed') THEN COALESCE(ResolvedAt, SYSUTCDATETIME())
           ELSE NULL
         END
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       WHERE DisputeID = @disputeId
     `);
 

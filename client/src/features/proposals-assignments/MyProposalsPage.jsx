@@ -18,30 +18,44 @@ const TABS = [
 
 export default function MyProposalsPage({ onNotify }) {
     const { user } = useAuth();
-    const [proposals, setProposals] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const targetUserKey = String(user?.userId || "demo-freelancer");
+    const [loadState, setLoadState] = useState({
+        loadedKey: null,
+        proposals: [],
+    });
     const [statusTab, setStatusTab] = useState("all");
     const [query, setQuery] = useState("");
     const [withdrawTarget, setWithdrawTarget] = useState(null);
     const [withdrawing, setWithdrawing] = useState(false);
 
+    const loading = loadState.loadedKey !== targetUserKey;
+    const proposals = loadState.proposals;
+
+    function setProposals(updater) {
+        setLoadState((prev) => ({
+            ...prev,
+            proposals: typeof updater === "function" ? updater(prev.proposals) : updater,
+        }));
+    }
+
     useEffect(() => {
         let active = true;
-        setLoading(true);
-        getMyProposals(user?.userId || "demo-freelancer")
+        getMyProposals(targetUserKey)
             .then((data) => {
-                if (active) setProposals(Array.isArray(data) ? data : []);
+                if (active) {
+                    setLoadState({
+                        loadedKey: targetUserKey,
+                        proposals: Array.isArray(data) ? data : [],
+                    });
+                }
             })
             .catch(() => {
-                if (active) setProposals([]);
-            })
-            .finally(() => {
-                if (active) setLoading(false);
+                if (active) setLoadState({ loadedKey: targetUserKey, proposals: [] });
             });
         return () => {
             active = false;
         };
-    }, [user?.userId]);
+    }, [targetUserKey]);
 
     const stats = useMemo(() => {
         const total = proposals.length;
@@ -178,7 +192,7 @@ export default function MyProposalsPage({ onNotify }) {
                                     <div className="flex flex-wrap items-center gap-2.5">
                                         <StatusBadge status={proposal.status === "accepted" ? "assigned" : proposal.status} />
                                         <span className="text-xs text-slate-400">
-                                            Submitted {new Date(proposal.createdAt || Date.now()).toLocaleDateString()}
+                                            Submitted {proposal.createdAt ? new Date(proposal.createdAt).toLocaleDateString() : "-"}
                                         </span>
                                     </div>
                                     <Link
@@ -201,7 +215,10 @@ export default function MyProposalsPage({ onNotify }) {
                                         {formatCurrencyAmount(proposal.bidAmount, proposal.currency)}
                                     </p>
                                     <p className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500">
-                                        <Clock3 size={13} /> {proposal.estimatedDays} days delivery
+                                        <Clock3 size={13} />{" "}
+                                        {proposal.estimatedDays != null
+                                            ? `${proposal.estimatedDays} days delivery`
+                                            : "Flexible timeline"}
                                     </p>
                                 </div>
                             </div>
