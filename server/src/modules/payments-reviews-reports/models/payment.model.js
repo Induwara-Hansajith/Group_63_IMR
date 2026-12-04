@@ -1,6 +1,33 @@
 const { sql, getPool } = require('../config/db');
 const { TABLES } = require('../config/tableNames');
 
+const PAYMENT_SELECT = `
+  SELECT
+    pay.PaymentID,
+    pay.AssignmentID,
+    a.ProjectID,
+    p.Title AS ProjectTitle,
+    p.ClientID,
+    COALESCE(cp.ContactName, cu.Email) AS ClientName,
+    cp.OrganizationName AS ClientCompany,
+    a.FreelancerID,
+    COALESCE(fp.DisplayName, fu.Email) AS FreelancerName,
+    pay.Amount,
+    pay.CurrencyCode,
+    pay.PaymentStatus,
+    pay.PaymentMethod,
+    pay.TransactionRef,
+    pay.CreatedAt,
+    pay.PaidAt
+  FROM ${TABLES.PAYMENTS} AS pay
+  INNER JOIN ${TABLES.ASSIGNMENTS} AS a ON a.AssignmentID = pay.AssignmentID
+  INNER JOIN ${TABLES.PROJECTS} AS p ON p.ProjectID = a.ProjectID
+  LEFT JOIN ${TABLES.USERS} AS cu ON cu.UserID = p.ClientID
+  LEFT JOIN ${TABLES.CLIENT_PROFILES} AS cp ON cp.UserID = p.ClientID
+  LEFT JOIN ${TABLES.USERS} AS fu ON fu.UserID = a.FreelancerID
+  LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS fp ON fp.UserID = a.FreelancerID
+`;
+
 async function getAssignmentContext(assignmentId) {
   const pool = await getPool();
   const result = await pool
@@ -63,12 +90,14 @@ async function createPayment({
     .query(`
       INSERT INTO ${TABLES.PAYMENTS}
         (AssignmentID, Amount, CurrencyCode, PaymentStatus, PaymentMethod, TransactionRef, PaidAt)
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       VALUES
         (@assignmentId, @amount, @currencyCode, @paymentStatus, @paymentMethod, @transactionRef, @paidAt)
     `);
 
-  return result.recordset[0];
+  const inserted = result.recordset[0];
+  if (!inserted) return null;
+  return (await findPaymentById(inserted.PaymentID)) || inserted;
 }
 
 async function findPaymentById(paymentId) {
@@ -77,23 +106,7 @@ async function findPaymentById(paymentId) {
     .request()
     .input('paymentId', sql.BigInt, paymentId)
     .query(`
-      SELECT
-        pay.PaymentID,
-        pay.AssignmentID,
-        a.ProjectID,
-        p.Title AS ProjectTitle,
-        p.ClientID,
-        a.FreelancerID,
-        pay.Amount,
-        pay.CurrencyCode,
-        pay.PaymentStatus,
-        pay.PaymentMethod,
-        pay.TransactionRef,
-        pay.CreatedAt,
-        pay.PaidAt
-      FROM ${TABLES.PAYMENTS} AS pay
-      INNER JOIN ${TABLES.ASSIGNMENTS} AS a ON a.AssignmentID = pay.AssignmentID
-      INNER JOIN ${TABLES.PROJECTS} AS p ON p.ProjectID = a.ProjectID
+      ${PAYMENT_SELECT}
       WHERE pay.PaymentID = @paymentId
     `);
 
@@ -126,23 +139,7 @@ async function listPayments({ userId, role, status, projectId }) {
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
   const result = await request.query(`
-    SELECT
-      pay.PaymentID,
-      pay.AssignmentID,
-      a.ProjectID,
-      p.Title AS ProjectTitle,
-      p.ClientID,
-      a.FreelancerID,
-      pay.Amount,
-      pay.CurrencyCode,
-      pay.PaymentStatus,
-      pay.PaymentMethod,
-      pay.TransactionRef,
-      pay.CreatedAt,
-      pay.PaidAt
-    FROM ${TABLES.PAYMENTS} AS pay
-    INNER JOIN ${TABLES.ASSIGNMENTS} AS a ON a.AssignmentID = pay.AssignmentID
-    INNER JOIN ${TABLES.PROJECTS} AS p ON p.ProjectID = a.ProjectID
+    ${PAYMENT_SELECT}
     ${whereClause}
     ORDER BY pay.CreatedAt DESC
   `);
@@ -164,11 +161,13 @@ async function updatePaymentStatus(paymentId, newStatus) {
           WHEN @newStatus = N'paid' AND PaidAt IS NULL THEN SYSUTCDATETIME()
           ELSE PaidAt
         END
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       WHERE PaymentID = @paymentId
     `);
 
-  return result.recordset[0] || null;
+  const updated = result.recordset[0];
+  if (!updated) return null;
+  return (await findPaymentById(updated.PaymentID)) || updated;
 }
 
 module.exports = {

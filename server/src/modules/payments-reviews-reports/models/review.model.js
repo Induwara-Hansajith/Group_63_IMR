@@ -1,6 +1,30 @@
 const { sql, getPool } = require('../config/db');
 const { TABLES } = require('../config/tableNames');
 
+const REVIEW_COLUMNS = `
+  r.ReviewID,
+  r.ProjectID,
+  p.Title AS ProjectTitle,
+  r.ReviewerID,
+  COALESCE(rfp.DisplayName, rcp.ContactName, ru.Email) AS ReviewerName,
+  r.RevieweeID,
+  COALESCE(efp.DisplayName, ecp.ContactName, eu.Email) AS RevieweeName,
+  r.Rating,
+  r.Comment,
+  r.CreatedAt
+`;
+
+const REVIEW_JOINS = `
+  FROM ${TABLES.REVIEWS} AS r
+  INNER JOIN ${TABLES.PROJECTS} AS p ON p.ProjectID = r.ProjectID
+  INNER JOIN ${TABLES.USERS} AS ru ON ru.UserID = r.ReviewerID
+  LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS rfp ON rfp.UserID = r.ReviewerID
+  LEFT JOIN ${TABLES.CLIENT_PROFILES} AS rcp ON rcp.UserID = r.ReviewerID
+  INNER JOIN ${TABLES.USERS} AS eu ON eu.UserID = r.RevieweeID
+  LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS efp ON efp.UserID = r.RevieweeID
+  LEFT JOIN ${TABLES.CLIENT_PROFILES} AS ecp ON ecp.UserID = r.RevieweeID
+`;
+
 async function getProjectReviewContext(projectId) {
   const pool = await getPool();
   const result = await pool
@@ -38,6 +62,20 @@ async function findReviewByProjectAndReviewer(projectId, reviewerId) {
   return result.recordset[0] || null;
 }
 
+async function findReviewById(reviewId) {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('reviewId', sql.BigInt, reviewId)
+    .query(`
+      SELECT ${REVIEW_COLUMNS}
+      ${REVIEW_JOINS}
+      WHERE r.ReviewID = @reviewId
+    `);
+
+  return result.recordset[0] || null;
+}
+
 async function createReview({ projectId, reviewerId, revieweeId, rating, comment }) {
   const pool = await getPool();
   const result = await pool
@@ -50,12 +88,14 @@ async function createReview({ projectId, reviewerId, revieweeId, rating, comment
     .query(`
       INSERT INTO ${TABLES.REVIEWS}
         (ProjectID, ReviewerID, RevieweeID, Rating, Comment)
-      OUTPUT INSERTED.
+      OUTPUT INSERTED.*
       VALUES
         (@projectId, @reviewerId, @revieweeId, @rating, @comment)
     `);
 
-  return result.recordset[0];
+  const inserted = result.recordset[0];
+  if (!inserted) return null;
+  return (await findReviewById(inserted.ReviewID)) || inserted;
 }
 
 async function getReviewsForUser(userId) {
@@ -66,21 +106,8 @@ async function getReviewsForUser(userId) {
       .request()
       .input('userId', sql.BigInt, userId)
       .query(`
-        SELECT
-          r.ReviewID,
-          r.ProjectID,
-          p.Title AS ProjectTitle,
-          r.ReviewerID,
-          COALESCE(fp.DisplayName, cp.ContactName, u.Email) AS ReviewerName,
-          r.RevieweeID,
-          r.Rating,
-          r.Comment,
-          r.CreatedAt
-        FROM ${TABLES.REVIEWS} AS r
-        INNER JOIN ${TABLES.PROJECTS} AS p ON p.ProjectID = r.ProjectID
-        INNER JOIN ${TABLES.USERS} AS u ON u.UserID = r.ReviewerID
-        LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS fp ON fp.UserID = r.ReviewerID
-        LEFT JOIN ${TABLES.CLIENT_PROFILES} AS cp ON cp.UserID = r.ReviewerID
+        SELECT ${REVIEW_COLUMNS}
+        ${REVIEW_JOINS}
         WHERE r.RevieweeID = @userId
         ORDER BY r.CreatedAt DESC
       `),
@@ -90,7 +117,7 @@ async function getReviewsForUser(userId) {
       .query(`
         SELECT
           dbo.fn_UserAverageRating(@userId) AS AverageRating,
-          COUNT() AS TotalReviews
+          COUNT(*) AS TotalReviews
         FROM ${TABLES.REVIEWS}
         WHERE RevieweeID = @userId
       `),
@@ -112,21 +139,8 @@ async function getReviewsByReviewer(reviewerId) {
     .request()
     .input('reviewerId', sql.BigInt, reviewerId)
     .query(`
-      SELECT
-        r.ReviewID,
-        r.ProjectID,
-        p.Title AS ProjectTitle,
-        r.ReviewerID,
-        r.RevieweeID,
-        COALESCE(fp.DisplayName, cp.ContactName, u.Email) AS RevieweeName,
-        r.Rating,
-        r.Comment,
-        r.CreatedAt
-      FROM ${TABLES.REVIEWS} AS r
-      INNER JOIN ${TABLES.PROJECTS} AS p ON p.ProjectID = r.ProjectID
-      INNER JOIN ${TABLES.USERS} AS u ON u.UserID = r.RevieweeID
-      LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS fp ON fp.UserID = r.RevieweeID
-      LEFT JOIN ${TABLES.CLIENT_PROFILES} AS cp ON cp.UserID = r.RevieweeID
+      SELECT ${REVIEW_COLUMNS}
+      ${REVIEW_JOINS}
       WHERE r.ReviewerID = @reviewerId
       ORDER BY r.CreatedAt DESC
     `);
@@ -142,23 +156,8 @@ async function getReviewsForProject(projectId) {
       .request()
       .input('projectId', sql.BigInt, projectId)
       .query(`
-        SELECT
-          r.ReviewID,
-          r.ProjectID,
-          r.ReviewerID,
-          COALESCE(rfp.DisplayName, rcp.ContactName, ru.Email) AS ReviewerName,
-          r.RevieweeID,
-          COALESCE(efp.DisplayName, ecp.ContactName, eu.Email) AS RevieweeName,
-          r.Rating,
-          r.Comment,
-          r.CreatedAt
-        FROM ${TABLES.REVIEWS} AS r
-        INNER JOIN ${TABLES.USERS} AS ru ON ru.UserID = r.ReviewerID
-        LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS rfp ON rfp.UserID = r.ReviewerID
-        LEFT JOIN ${TABLES.CLIENT_PROFILES} AS rcp ON rcp.UserID = r.ReviewerID
-        INNER JOIN ${TABLES.USERS} AS eu ON eu.UserID = r.RevieweeID
-        LEFT JOIN ${TABLES.FREELANCER_PROFILES} AS efp ON efp.UserID = r.RevieweeID
-        LEFT JOIN ${TABLES.CLIENT_PROFILES} AS ecp ON ecp.UserID = r.RevieweeID
+        SELECT ${REVIEW_COLUMNS}
+        ${REVIEW_JOINS}
         WHERE r.ProjectID = @projectId
         ORDER BY r.CreatedAt DESC
       `),
@@ -168,7 +167,7 @@ async function getReviewsForProject(projectId) {
       .query(`
         SELECT
           CAST(AVG(CAST(Rating AS DECIMAL(4,2))) AS DECIMAL(3,2)) AS AverageRating,
-          COUNT() AS TotalReviews
+          COUNT(*) AS TotalReviews
         FROM ${TABLES.REVIEWS}
         WHERE ProjectID = @projectId
       `),
@@ -184,11 +183,29 @@ async function getReviewsForProject(projectId) {
   };
 }
 
+async function listRecentReviews(limit = 20) {
+  const parsed = Number.parseInt(limit, 10);
+  const safeLimit = Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 100) : 20;
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('limit', sql.Int, safeLimit)
+    .query(`
+      SELECT TOP (@limit) ${REVIEW_COLUMNS}
+      ${REVIEW_JOINS}
+      ORDER BY r.CreatedAt DESC
+    `);
+
+  return result.recordset;
+}
+
 module.exports = {
   getProjectReviewContext,
   findReviewByProjectAndReviewer,
+  findReviewById,
   createReview,
   getReviewsForUser,
   getReviewsByReviewer,
   getReviewsForProject,
+  listRecentReviews,
 };

@@ -34,7 +34,7 @@ async function getProjectActivity({ from, to }) {
     statusReq.query(`
       SELECT
         p.Status,
-        COUNT() AS ProjectCount
+        COUNT(*) AS ProjectCount
       FROM ${TABLES.PROJECTS} AS p
       ${statusWhere}
       GROUP BY p.Status
@@ -43,7 +43,7 @@ async function getProjectActivity({ from, to }) {
     timelineReq.query(`
       SELECT
         CONVERT(CHAR(7), p.CreatedAt, 120) AS Month,
-        COUNT() AS ProjectCount
+        COUNT(*) AS ProjectCount
       FROM ${TABLES.PROJECTS} AS p
       ${timelineWhere}
       GROUP BY CONVERT(CHAR(7), p.CreatedAt, 120)
@@ -261,7 +261,7 @@ async function getPaymentsAndRevenue({ from, to }) {
         COALESCE(SUM(CASE WHEN pay.PaymentStatus = N'pending' THEN pay.Amount ELSE 0 END), 0) AS PendingAmount,
         COALESCE(SUM(CASE WHEN pay.PaymentStatus = N'refunded' THEN pay.Amount ELSE 0 END), 0) AS RefundedAmount,
         COALESCE(SUM(CASE WHEN pay.PaymentStatus = N'failed' THEN pay.Amount ELSE 0 END), 0) AS FailedAmount,
-        COUNT() AS TotalTransactions
+        COUNT(*) AS TotalTransactions
       FROM ${TABLES.PAYMENTS} AS pay
       ${summaryWhere}
     `),
@@ -269,7 +269,7 @@ async function getPaymentsAndRevenue({ from, to }) {
       SELECT
         CONVERT(CHAR(7), COALESCE(pay.PaidAt, pay.CreatedAt), 120) AS Month,
         COALESCE(SUM(pay.Amount), 0) AS Revenue,
-        COUNT() AS PaymentCount
+        COUNT(*) AS PaymentCount
       FROM ${TABLES.PAYMENTS} AS pay
       ${monthlyWhere}
       GROUP BY CONVERT(CHAR(7), COALESCE(pay.PaidAt, pay.CreatedAt), 120)
@@ -278,7 +278,7 @@ async function getPaymentsAndRevenue({ from, to }) {
     statusReq.query(`
       SELECT
         pay.PaymentStatus AS Status,
-        COUNT() AS PaymentCount,
+        COUNT(*) AS PaymentCount,
         COALESCE(SUM(pay.Amount), 0) AS TotalAmount
       FROM ${TABLES.PAYMENTS} AS pay
       ${statusWhere}
@@ -288,7 +288,7 @@ async function getPaymentsAndRevenue({ from, to }) {
     methodReq.query(`
       SELECT
         COALESCE(pay.PaymentMethod, N'unspecified') AS Method,
-        COUNT() AS PaymentCount,
+        COUNT(*) AS PaymentCount,
         COALESCE(SUM(pay.Amount), 0) AS TotalAmount
       FROM ${TABLES.PAYMENTS} AS pay
       ${methodWhere}
