@@ -1,8 +1,12 @@
 const express = require("express");
 const router = express.Router();
 
+const requireAuth = require("../../middleware/requireAuth");
+
 const requireAuth = require("../../middlleware/requireAuth");
 const skillsServicesController = require("./skillsServices.controller");
+
+router.get("/freelancers",skillsServicesController.searchFreelancers);
 
 router.get("/skills",skillsServicesController.getSkills)
 router.get("/services",skillsServicesController.getServices);

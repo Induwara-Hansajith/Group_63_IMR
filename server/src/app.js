@@ -8,9 +8,11 @@ const projectRoutes = require("./modules/projects/project.routes");
 const proposalAssignmentRoutes = require("./modules/proposals-assignments/proposalAssignments.routes");
 const paymentsReviewsRoutes = require("./modules/payments-reviews-reports/routes/index.routes");
 const { errorHandler } = require("./modules/payments-reviews-reports/middleware/error.middleware");
+const skillsServicesRoutes = require("./modules/skills-services/skillsServices.routes");
 
 const app = express();
 
+app.use("/api", skillsServicesRoutes);
 app.use(
   cors({
     origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
