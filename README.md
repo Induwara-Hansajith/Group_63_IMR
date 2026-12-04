@@ -4,7 +4,7 @@ A university group project to build a platform where clients post AI projects an
 
 ## Project status
 
-The backend is in `server/` and includes an Express health route, authentication routes, and SQL Server configuration. Its dependencies and run scripts are in `server/package.json`. The database setup script is `SQL_FILE/AIFreelancerDB.sql`; it creates the `AIFreelancePlatform` database and its tables. The `client/` folder has feature placeholders, but no React/Vite app or `client/package.json` yet. Each teammate will run a local backend and database using the same schema and their own local credentials.
+The Express backend is in `server/` (health, authentication, accounts/profiles, projects, proposals/assignments, and payments/reviews/reports/admin routes), the React + Vite + Tailwind frontend is in `client/`, and the shared SQL Server 2022 database script is in `SQL_FILE/AIFreelancerDB.sql` (with schema documentation in `docs/DATA_DICTIONARY.md` and `database/README.md`). Each teammate runs a local backend and database using the shared schema and their own local `server/.env`.
 
 ## Agreed technology stack
 
@@ -76,8 +76,8 @@ cd "$HOME\Documents\Group_63_IMR"
 Each teammate needs the SQL Server **Database Engine** on their computer; SSMS is only the management app. Use the SQL Server version agreed by the team, enable TCP/IP, and configure the local instance to listen on the port used in that teammate's `.env` (the examples below use `1433`).
 
 1. Start SSMS and connect to your local instance with Windows Authentication.
-2. Open `SQL_FILE/AIFreelancerDB.sql` and execute it (press **F5**). The script creates `AIFreelancePlatform` if it does not exist, then creates the tables and initial role rows. Run it on a fresh database; it is not a migration script and should not be rerun over existing tables.
-3. Create a local SQL Server login for the app, such as `app_user`, with a password. Map it to `AIFreelancePlatform`, enable it, and grant only the roles the app needs (for the current API, `db_datareader` and `db_datawriter`). SQL logins require **SQL Server and Windows Authentication mode** (mixed mode).
+2. Open `SQL_FILE/AIFreelancerDB.sql` and execute it (press **F5**). The script drops and recreates `AIFreelancePlatform` with all 19 tables, constraints, trigger, UDF, view, stored procedures, and development seed data (including test accounts with password `TestPass!2026`).
+3. Create a local SQL Server login for the app, such as `app_user`, with a password. Map it to `AIFreelancePlatform`, enable it, and grant `db_datareader`, `db_datawriter`, and `EXECUTE` on the UDF and stored procedures (re-running `AIFreelancerDB.sql` automatically restores these grants when `app_user` exists). SQL logins require **SQL Server and Windows Authentication mode** (mixed mode).
 4. Keep the login password on your computer and put it in your own `server/.env`. Never use the SQL Server administrator login for the app.
 
 Each teammate has a separate local database and login. The SQL script is shared; passwords and `.env` files are not.
@@ -110,16 +110,7 @@ Leave the terminal open while developing. The API uses port `3000` by default. V
 
 ### Frontend
 
-The `client/` folder currently has feature folders but no React app or `package.json`. Yes, the team should set up React with Vite **inside `client/`**, once, and share that scaffold through Git. Do not install React globally or in `server/`. Have the person coordinating shared setup run:
-
-```powershell
-cd client
-npm create vite@latest . -- --template react
-```
-
-If Vite asks how to handle the non-empty folder, choose the option to keep/ignore existing files; do not delete the feature placeholders. Then run `npm install` in `client/`.
-
-After the React/Vite scaffold has been added, each teammate can run it in a second terminal:
+The React + Vite + Tailwind app is configured in `client/`. Run it in a second terminal:
 
 ```powershell
 cd client
@@ -131,7 +122,7 @@ Use the local browser URL printed by Vite (commonly `http://localhost:5173`). Th
 
 ## 5. Local environment variables
 
-Create `server/.env` locally and fill in your own SQL login password and a newly generated JWT secret. Example keys and non-secret settings:
+Copy `server/.env.example` to `server/.env` locally and fill in your own SQL login password and a newly generated JWT secret. Example keys and non-secret settings:
 
 ```dotenv
 PORT=3000
@@ -196,7 +187,7 @@ Commit and push your branch when you are ready to share it, then open a GitHub P
 
 ## 8. Repository folder layout
 
-The member-owned feature folders are in place. The backend runs; the React/Vite frontend scaffold still needs to be added once under `client/`.
+All member feature folders, the React/Vite frontend, shared database script, and documentation folders are in place.
 
 ```text
 Group_63_IMR/
@@ -208,13 +199,15 @@ Group_63_IMR/
 │       ├── proposals-assignments/       # Member 4
 │       └── payments-reviews-reports/    # Member 5
 ├── server/
+│   ├── .env.example
 │   ├── package.json
 │   └── src/
 │       ├── app.js
 │       ├── config/
 │       │   └── db.js
 │       ├── middleware/
-│       │   └── requireAuth.js
+│       │   ├── requireAuth.js
+│       │   └── requireRole.js
 │       ├── routes/
 │       │   └── auth.routes.js
 │       └── modules/                     # feature work
@@ -223,9 +216,12 @@ Group_63_IMR/
 │           ├── projects/                # Member 3
 │           ├── proposals-assignments/   # Member 4
 │           └── payments-reviews-reports/ # Member 5
+├── database/
+│   └── README.md                        # Database setup summary
 ├── SQL_FILE/
-│   └── AIFreelancerDB.sql               # shared database setup
-├── docs/                                # Shared diagrams and documentation
+│   └── AIFreelancerDB.sql               # Shared database schema, objects, and seed data
+├── docs/
+│   └── DATA_DICTIONARY.md               # ERD, tables, constraints, and status enums
 └── README.md
 ```
 
@@ -233,9 +229,8 @@ Group_63_IMR/
 
 - **`git`, `node`, or `npm` is not recognized:** restart PowerShell after installing; if it still fails, repair the installation or add the tool to PATH.
 - **Cannot connect to SQL Server:** check that the SQL Server service is running, TCP/IP is enabled if the Node app connects over TCP, the instance/port match the team's configuration, and your login has access to the database.
-- **`npm run dev` says the script is missing:** check that you are in `server/` and that `server/package.json` is present. The `client/` folder has no package script until the React/Vite scaffold is added.
+- **`npm run dev` says the script is missing:** check that you are in `server/` or `client/` and run `npm install` first.
 - **`Login failed for user 'app_user'`:** confirm the SQL login is enabled, its password matches `DB_PASSWORD`, it is mapped to `AIFreelancePlatform`, and SQL Server is in mixed mode.
-- **A teammate has no frontend `package.json`:** the React/Vite scaffold has not been added yet; coordinate once to create it inside `client/`, preserving the feature folders.
 - **A teammate's changes conflict with yours:** do not discard either version. Contact the owners of the affected files and resolve the conflict together before completing the merge.
 
 ## Useful official guides
