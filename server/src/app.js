@@ -12,7 +12,6 @@ const skillsServicesRoutes = require("./modules/skills-services/skillsServices.r
 
 const app = express();
 
-app.use("/api", skillsServicesRoutes);
 app.use(
   cors({
     origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
@@ -24,6 +23,7 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 
+app.use("/api", skillsServicesRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/accounts", accountRoutes);
 app.use("/api/projects", projectRoutes);

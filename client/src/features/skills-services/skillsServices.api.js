@@ -1,4 +1,3 @@
-// FILE: client/src/features/skills-services/skillsServices.api.js
 const API_BASE = "http://localhost:3000/api";
 
 function getToken() {
@@ -26,7 +25,7 @@ async function request(path, options = {}, fallback) {
     }
 
     const raw = await response.text();
-    let data = {};
+    let data;
     try {
         data = raw ? JSON.parse(raw) : {};
     } catch {
@@ -55,25 +54,70 @@ const mockServices = [
     { id: "service-4", title: "I will develop a custom React dashboard", category: "Development", price: 1200, currency: "USD", deliveryDays: 10, rating: 4.9, reviews: 19, seller: "Sam Rivera", initials: "SR", color: "bg-blue-100 text-blue-700", tags: ["React", "Dashboard", "Frontend"] },
 ];
 
+function normalizeSkill(row) {
+    if (typeof row === "string") return { id: row, name: row, proficiency: "intermediate" };
+    return {
+        id: row.SkillID ?? row.id,
+        name: row.SkillName ?? row.name,
+        category: row.CategoryName ?? row.category ?? "",
+        proficiency: row.ProficiencyLevel ?? row.proficiency ?? "intermediate",
+        yearsExperience: row.YearsExperience ?? row.yearsExperience ?? null,
+    };
+}
+
+function normalizeService(row) {
+    return {
+        id: row.ServiceID ?? row.id,
+        title: row.ServiceName ?? row.title,
+        category: row.CategoryName ?? row.category ?? "AI Services",
+        description: row.Description ?? row.description ?? "",
+        price: Number(row.StartingPrice ?? row.price ?? 0),
+        currency: row.CurrencyCode ?? row.currency ?? "USD",
+        deliveryDays: row.deliveryDays ?? 7,
+        rating: row.rating ?? 0,
+        reviews: row.reviews ?? 0,
+        seller: row.seller ?? "AI Freelancer",
+        initials: row.initials ?? "AI",
+        color: row.color ?? "bg-teal-100 text-teal-700",
+        tags: row.tags ?? [],
+    };
+}
+
 export async function getMySkills() {
-    const result = await request("/skills/my", {}, mockSkills);
-    return Array.isArray(result) ? result : result.skills ?? mockSkills;
+    const result = await request("/my/skills", {}, mockSkills);
+    const list = Array.isArray(result) ? result : result.skills ?? mockSkills;
+    return list.map(normalizeSkill);
 }
 
 export async function searchSkills(query = "") {
-    const all = [
-        "Product Design", "Figma", "Webflow", "UX Research", "React",
-        "Node.js", "TypeScript", "SEO", "Copywriting", "Brand Strategy",
-        "Illustration", "Motion Design", "Data Analysis", "Project Management",
-    ];
-    const result = await request(`/skills?q=${encodeURIComponent(query)}`, {}, all);
-    const list = Array.isArray(result) ? result : result.skills ?? all;
-    return list.map((skill) => typeof skill === "string" ? skill : skill.name);
+    const result = await request("/skills", {}, mockSkills);
+    const list = Array.isArray(result) ? result : result.skills ?? mockSkills;
+    const q = query.trim().toLowerCase();
+    return list
+        .map((s) => (typeof s === "string" ? s : s.SkillName ?? s.name))
+        .filter((name) => !q || name.toLowerCase().includes(q));
 }
 
 export async function addSkill(skill) {
     try {
-        return await request("/skills/my", { method: "POST", body: JSON.stringify(skill) });
+        let skillId = skill.skillId ?? skill.id;
+        if (!skillId && skill.name) {
+            const catalog = await request("/skills");
+            const found = (Array.isArray(catalog) ? catalog : []).find(
+                (s) => s.SkillName?.toLowerCase() === skill.name.trim().toLowerCase(),
+            );
+            if (!found) throw new Error(`Skill "${skill.name}" is not in the AI skills catalog.`);
+            skillId = found.SkillID;
+        }
+        await request("/my/skills", {
+            method: "POST",
+            body: JSON.stringify({
+                skillId: Number(skillId),
+                proficiencyLevel: skill.proficiencyLevel ?? skill.proficiency ?? "intermediate",
+                yearsExperience: skill.yearsExperience ?? null,
+            }),
+        });
+        return { id: skillId, name: skill.name, proficiency: skill.proficiency ?? "intermediate" };
     } catch (error) {
         if (error.status) throw error;
         return { ...skill, id: `mock-${Date.now()}`, mock: true };
@@ -82,7 +126,7 @@ export async function addSkill(skill) {
 
 export async function removeSkill(skillId) {
     try {
-        return await request(`/skills/my/${encodeURIComponent(skillId)}`, { method: "DELETE" });
+        return await request(`/my/skills/${encodeURIComponent(skillId)}`, { method: "DELETE" });
     } catch (error) {
         if (error.status) throw error;
         return { success: true, mock: true };
@@ -91,15 +135,30 @@ export async function removeSkill(skillId) {
 
 export async function getServicePackages() {
     const result = await request("/services", {}, mockServices);
-    return Array.isArray(result) ? result : result.services ?? mockServices;
+    const list = Array.isArray(result) ? result : result.services ?? mockServices;
+    return list.map(normalizeService);
 }
 
 export async function createServicePackage(service) {
     try {
-        return await request("/services", {
+        let serviceId = service.serviceId ?? service.id;
+        if (!serviceId) {
+            const catalog = await request("/services");
+            const found = (Array.isArray(catalog) ? catalog : []).find(
+                (s) => s.ServiceName?.toLowerCase() === String(service.title || "").trim().toLowerCase(),
+            );
+            if (!found) throw new Error("Choose an existing catalog service name to offer.");
+            serviceId = found.ServiceID;
+        }
+        await request("/my/services", {
             method: "POST",
-            body: JSON.stringify(service),
+            body: JSON.stringify({
+                serviceId: Number(serviceId),
+                startingPrice: service.price != null ? Number(service.price) : null,
+                currencyCode: service.currency || "USD",
+            }),
         });
+        return { ...service, id: serviceId };
     } catch (error) {
         if (error.status) throw error;
         return { ...service, id: `mock-${Date.now()}`, mock: true };
