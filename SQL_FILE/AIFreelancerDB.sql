@@ -370,6 +370,147 @@ LEFT JOIN dbo.Payments AS pay ON pay.AssignmentID = a.AssignmentID
 GROUP BY p.ProjectID, p.Title, p.Status, cp.OrganizationName;
 GO
 
+CREATE OR ALTER PROCEDURE dbo.sp_CreateUserAccount
+    @RoleName         NVARCHAR(30),
+    @Email            NVARCHAR(320),
+    @PasswordHash     NVARCHAR(255),
+    @DisplayName      NVARCHAR(120) = NULL,
+    @ContactName      NVARCHAR(120) = NULL,
+    @OrganizationName NVARCHAR(200) = NULL,
+    @AccountStatus    NVARCHAR(20)  = N'active'
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @NormalizedRole NVARCHAR(30) = LOWER(LTRIM(RTRIM(COALESCE(@RoleName, N''))));
+    DECLARE @NormalizedEmail NVARCHAR(320) = LOWER(LTRIM(RTRIM(COALESCE(@Email, N''))));
+    DECLARE @TrimmedDisplayName NVARCHAR(120) = NULLIF(LTRIM(RTRIM(@DisplayName)), N'');
+    DECLARE @TrimmedContactName NVARCHAR(120) = NULLIF(LTRIM(RTRIM(@ContactName)), N'');
+    DECLARE @TrimmedOrgName NVARCHAR(200) = NULLIF(LTRIM(RTRIM(@OrganizationName)), N'');
+    DECLARE @NormalizedStatus NVARCHAR(20) = LOWER(LTRIM(RTRIM(COALESCE(@AccountStatus, N'active'))));
+
+    IF @NormalizedEmail = N''
+        THROW 51002, 'Email is required.', 1;
+
+    IF NULLIF(LTRIM(RTRIM(COALESCE(@PasswordHash, N''))), N'') IS NULL
+        THROW 51003, 'Password hash is required.', 1;
+
+    IF @NormalizedStatus NOT IN (N'active', N'suspended', N'closed')
+        THROW 51004, 'AccountStatus must be active, suspended, or closed.', 1;
+
+    DECLARE @RoleID TINYINT;
+    SELECT @RoleID = RoleID
+    FROM dbo.Roles
+    WHERE RoleName = @NormalizedRole;
+
+    IF @RoleID IS NULL
+        THROW 51005, 'Account role is not configured.', 1;
+
+    IF @NormalizedRole = N'freelancer' AND @TrimmedDisplayName IS NULL
+        THROW 51006, 'Freelancers must provide a display name.', 1;
+
+    IF @NormalizedRole = N'client' AND @TrimmedContactName IS NULL
+        THROW 51007, 'Clients must provide a contact name.', 1;
+
+    DECLARE @StartedTran BIT = 0;
+    DECLARE @NewUserID BIGINT;
+
+    BEGIN TRY
+        IF @@TRANCOUNT = 0
+        BEGIN
+            BEGIN TRANSACTION;
+            SET @StartedTran = 1;
+        END;
+
+        INSERT INTO dbo.Users (RoleID, Email, PasswordHash, AccountStatus)
+        VALUES (@RoleID, @NormalizedEmail, @PasswordHash, @NormalizedStatus);
+
+        SET @NewUserID = SCOPE_IDENTITY();
+
+        IF @NormalizedRole = N'freelancer'
+        BEGIN
+            INSERT INTO dbo.FreelancerProfiles (UserID, DisplayName)
+            VALUES (@NewUserID, @TrimmedDisplayName);
+        END
+        ELSE IF @NormalizedRole = N'client'
+        BEGIN
+            INSERT INTO dbo.ClientProfiles (UserID, OrganizationName, ContactName)
+            VALUES (@NewUserID, @TrimmedOrgName, @TrimmedContactName);
+        END;
+
+        IF @StartedTran = 1
+            COMMIT TRANSACTION;
+
+        SELECT
+            u.UserID AS userId,
+            u.Email AS email,
+            r.RoleName AS role,
+            u.AccountStatus AS accountStatus,
+            COALESCE(fp.DisplayName, cp.ContactName, @TrimmedDisplayName, u.Email) AS displayName,
+            u.CreatedAt AS createdAt
+        FROM dbo.Users AS u
+        INNER JOIN dbo.Roles AS r ON r.RoleID = u.RoleID
+        LEFT JOIN dbo.FreelancerProfiles AS fp ON fp.UserID = u.UserID
+        LEFT JOIN dbo.ClientProfiles AS cp ON cp.UserID = u.UserID
+        WHERE u.UserID = @NewUserID;
+    END TRY
+    BEGIN CATCH
+        IF @StartedTran = 1 AND @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.sp_GetAccountOverview
+    @UserID BIGINT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        u.UserID AS userId,
+        u.Email AS email,
+        u.AccountStatus AS accountStatus,
+        r.RoleName AS role,
+        u.CreatedAt AS createdAt,
+        u.UpdatedAt AS updatedAt,
+        COALESCE(fp.DisplayName, cp.ContactName, u.Email) AS displayName,
+        fp.Biography AS biography,
+        fp.ExperienceYears AS experienceYears,
+        fp.HourlyRate AS hourlyRate,
+        fp.CurrencyCode AS currencyCode,
+        fp.AvailabilityStatus AS availabilityStatus,
+        fp.PortfolioURL AS portfolioURL,
+        cp.OrganizationName AS organizationName,
+        cp.ContactName AS contactName,
+        cp.Phone AS phone,
+        cp.WebsiteURL AS websiteURL,
+        cp.BillingAddress AS billingAddress,
+        dbo.fn_UserAverageRating(u.UserID) AS averageRating,
+        CASE
+            WHEN r.RoleName = N'freelancer' THEN (
+                SELECT COUNT(*)
+                FROM dbo.ProjectAssignments AS pa
+                WHERE pa.FreelancerID = u.UserID
+                  AND pa.Status = N'completed'
+            )
+            WHEN r.RoleName = N'client' THEN (
+                SELECT COUNT(*)
+                FROM dbo.Projects AS p
+                WHERE p.ClientID = u.UserID
+                  AND p.Status = N'completed'
+            )
+            ELSE 0
+        END AS completedProjects
+    FROM dbo.Users AS u
+    INNER JOIN dbo.Roles AS r ON r.RoleID = u.RoleID
+    LEFT JOIN dbo.FreelancerProfiles AS fp ON fp.UserID = u.UserID
+    LEFT JOIN dbo.ClientProfiles AS cp ON cp.UserID = u.UserID
+    WHERE u.UserID = @UserID;
+END;
+GO
 /* ============================================================================
    Development Seed Data & Default Accounts
    bcrypt (cost 12) hash below corresponds to: TestPass!2026
@@ -617,5 +758,7 @@ BEGIN
     ALTER ROLE [db_datareader] ADD MEMBER [app_user];
     ALTER ROLE [db_datawriter] ADD MEMBER [app_user];
     GRANT EXECUTE ON dbo.fn_UserAverageRating TO [app_user];
+    GRANT EXECUTE ON dbo.sp_CreateUserAccount TO [app_user];
+    GRANT EXECUTE ON dbo.sp_GetAccountOverview TO [app_user];
 END;
 GO
