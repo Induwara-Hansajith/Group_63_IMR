@@ -48,27 +48,13 @@ async function request(path, options = {}, fallback) {
 }
 
 export async function loginAccount(credentials) {
-  try {
-    return await request("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({
-        email: credentials.email,
-        password: credentials.password,
-      }),
-    });
-  } catch (error) {
-    if (error.status) throw error;
-    return {
-      token: `demo-${credentials.role || "freelancer"}-token`,
-      user: {
-        userId: `demo-${credentials.role || "freelancer"}`,
-        email: credentials.email,
-        role: credentials.role || "freelancer",
-        displayName: credentials.email?.split("@")[0] || "Demo Member",
-      },
-      mock: true,
-    };
-  }
+  return request("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({
+      email: credentials.email,
+      password: credentials.password,
+    }),
+  });
 }
 
 export async function registerAccount(account) {
@@ -86,30 +72,15 @@ export async function registerAccount(account) {
           displayName: account.profile?.displayName ?? account.displayName,
         };
 
-  try {
-    return await request("/auth/register", {
-      method: "POST",
-      body: JSON.stringify({
-        email: account.email,
-        password: account.password,
-        role: account.role,
-        profile,
-      }),
-    });
-  } catch (error) {
-    if (error.status) throw error;
-    return {
-      token: `demo-${account.role || "freelancer"}-token`,
-      user: {
-        userId: `demo-${account.role || "freelancer"}`,
-        email: account.email,
-        role: account.role || "freelancer",
-        displayName:
-          profile.displayName || profile.contactName || account.email || "Demo Member",
-      },
-      mock: true,
-    };
-  }
+  return request("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      email: account.email,
+      password: account.password,
+      role: account.role,
+      profile,
+    }),
+  });
 }
 
 export async function getCurrentAccount() {
