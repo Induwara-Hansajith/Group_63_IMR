@@ -15,7 +15,7 @@ async function request(path, options = {}, fallback) {
         ...options,
         headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `bearer ${token}` } : {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             ...options.headers,
         },
     }).catch(() => null);
@@ -26,7 +26,7 @@ async function request(path, options = {}, fallback) {
     }
 
     const raw = await response.text();
-    let data = {};
+    let data;
     try {
         data = raw ? JSON.parse(raw) : {};
     } catch {
@@ -181,6 +181,72 @@ let mockProjects = [
     },
 ];
 
+function toEntityId(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const text = String(value).trim();
+    return /^\d+$/.test(text) ? Number(text) : text;
+}
+
+function normalizeProject(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+
+    const assignmentId = toEntityId(raw.assignmentId ?? raw.AssignmentID);
+    const skills = Array.isArray(raw.skills)
+        ? raw.skills
+              .map((skill) =>
+                  typeof skill === "string"
+                      ? skill
+                      : skill?.SkillName ?? skill?.skillName ?? skill?.name ?? ""
+              )
+              .filter(Boolean)
+        : [];
+    const deliverables = Array.isArray(raw.deliverables)
+        ? raw.deliverables
+              .map((item) =>
+                  typeof item === "string"
+                      ? item
+                      : item?.Title ?? item?.Description ?? item?.description ?? ""
+              )
+              .filter(Boolean)
+        : [];
+
+    const budgetMinRaw = raw.budgetMin ?? raw.BudgetMin ?? 0;
+    const budgetMaxRaw = raw.budgetMax ?? raw.BudgetMax;
+    const clientRatingRaw = raw.clientRating ?? raw.ClientRating;
+
+    return {
+        id: toEntityId(raw.id ?? raw.ProjectID),
+        clientId: toEntityId(raw.clientId ?? raw.ClientID),
+        title: raw.title ?? raw.Title ?? "",
+        description: raw.description ?? raw.Description ?? "",
+        category: raw.category ?? raw.Category ?? "General",
+        status: String(raw.status ?? raw.Status ?? "open").toLowerCase(),
+        budgetType: String(raw.budgetType ?? raw.BudgetType ?? "fixed").toLowerCase(),
+        budgetMin: Number(budgetMinRaw || 0),
+        budgetMax:
+            budgetMaxRaw === null || budgetMaxRaw === undefined || budgetMaxRaw === ""
+                ? null
+                : Number(budgetMaxRaw),
+        currency: raw.currency ?? raw.CurrencyCode ?? raw.Currency ?? "USD",
+        deadline: raw.deadline ?? raw.Deadline ?? null,
+        duration: raw.duration ?? raw.Duration ?? null,
+        experienceLevel: raw.experienceLevel ?? raw.ExperienceLevel ?? null,
+        createdAt: raw.createdAt ?? raw.CreatedAt ?? null,
+        updatedAt: raw.updatedAt ?? raw.UpdatedAt ?? null,
+        clientName: raw.clientName ?? raw.ClientName ?? null,
+        clientCompany: raw.clientCompany ?? raw.ClientCompany ?? null,
+        clientRating:
+            clientRatingRaw === null || clientRatingRaw === undefined || clientRatingRaw === ""
+                ? null
+                : Number(clientRatingRaw),
+        proposalsCount: Number(raw.proposalsCount ?? raw.ProposalsCount ?? 0),
+        skills,
+        deliverables,
+        ...(assignmentId !== null ? { assignmentId } : {}),
+        ...(raw.mock ? { mock: true } : {}),
+    };
+}
+
 export function formatCurrencyAmount(amount, currency = "USD") {
     const value = Number(amount || 0);
     if (currency === "LKR") return `LKR ${value.toLocaleString()}`;
@@ -198,14 +264,16 @@ export async function getProjects(params = {}) {
     const qs = query.toString();
     const result = await request(`/projects${qs ? `?${qs}` : ""}`, {}, () => [...mockProjects]);
     const list = Array.isArray(result) ? result : result.projects ?? [...mockProjects];
-    return list;
+    return list.map(normalizeProject);
 }
 
 export async function getProjectById(projectId) {
-    const fallbackProject = () => mockProjects.find((p) => p.id === projectId) || null;
+    const fallbackProject = () =>
+        mockProjects.find((p) => String(p.id) === String(projectId)) || null;
     const result = await request(`/projects/${encodeURIComponent(projectId)}`, {}, fallbackProject);
     if (!result) return null;
-    return result.project ?? result;
+    const project = result.project ?? result;
+    return project ? normalizeProject(project) : null;
 }
 
 export async function createProject(payload) {
@@ -214,7 +282,7 @@ export async function createProject(payload) {
             method: "POST",
             body: JSON.stringify(payload),
         });
-        return result.project ?? result;
+        return normalizeProject(result.project ?? result);
     } catch (error) {
         if (error.status) throw error;
         const created = {
@@ -227,7 +295,7 @@ export async function createProject(payload) {
             mock: true,
         };
         mockProjects = [created, ...mockProjects];
-        return created;
+        return normalizeProject(created);
     }
 }
 
@@ -237,13 +305,14 @@ export async function updateProject(projectId, updates) {
             method: "PUT",
             body: JSON.stringify(updates),
         });
-        return result.project ?? result;
+        return normalizeProject(result.project ?? result);
     } catch (error) {
         if (error.status) throw error;
         mockProjects = mockProjects.map((project) =>
-            project.id === projectId ? { ...project, ...updates } : project,
+            String(project.id) === String(projectId) ? { ...project, ...updates } : project,
         );
-        return mockProjects.find((project) => project.id === projectId) ?? { id: projectId, ...updates, mock: true };
+        const matched = mockProjects.find((project) => String(project.id) === String(projectId));
+        return normalizeProject(matched ?? { id: projectId, ...updates, mock: true });
     }
 }
 
