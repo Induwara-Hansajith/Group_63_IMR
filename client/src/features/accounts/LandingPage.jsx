@@ -1,4 +1,3 @@
-// FILE: client/src/features/accounts/LandingPage.jsx
 import { useState } from "react";
 import {
     ArrowRight,
@@ -14,6 +13,7 @@ import {
     Video,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
 
 const categories = [
     { name: "Design & creative", count: "2,400+ experts", icon: Palette, color: "bg-pink-50 text-pink-600" },
@@ -31,6 +31,7 @@ const talent = [
 
 export default function LandingPage() {
     const navigate = useNavigate();
+    const { user } = useAuth();
     const [query, setQuery] = useState("");
     const [audience, setAudience] = useState("clients");
 
@@ -61,13 +62,38 @@ export default function LandingPage() {
                                 value={query}
                                 onChange={(event) => setQuery(event.target.value)}
                                 aria-label="Search projects or skills"
-                                placeholder="Try “brand designer” or “build an app”"
+                                placeholder='Try "brand designer" or "build an app"'
                                 className="min-w-0 flex-1 bg-transparent px-3 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-400"
                             />
                             <button className="shrink-0 rounded-xl bg-teal-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-teal-700 sm:px-5">
                                 Search
                             </button>
                         </form>
+                        <div className="mt-6 flex flex-wrap gap-3">
+                            {user ? (
+                                <Link
+                                    to="/dashboard"
+                                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-teal-800 transition hover:bg-teal-50"
+                                >
+                                    Go to dashboard <ArrowRight size={16} />
+                                </Link>
+                            ) : (
+                                <>
+                                    <Link
+                                        to="/register"
+                                        className="inline-flex items-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700"
+                                    >
+                                        Create account <ArrowRight size={16} />
+                                    </Link>
+                                    <Link
+                                        to="/login"
+                                        className="rounded-xl border border-white/25 bg-white/10 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20"
+                                    >
+                                        Sign in
+                                    </Link>
+                                </>
+                            )}
+                        </div>
                         <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-300">
                             <span className="inline-flex items-center gap-1.5"><ShieldCheck size={14} className="text-teal-300" /> Verified professionals</span>
                             <span className="inline-flex items-center gap-1.5"><Check size={14} className="text-teal-300" /> Secure milestone payments</span>
@@ -173,7 +199,7 @@ export default function LandingPage() {
                         <p className="text-sm font-semibold text-teal-700">Talent worth knowing</p>
                         <h2 className="mt-1 text-3xl font-bold tracking-tight text-slate-900">Featured professionals</h2>
                     </div>
-                    <Link to="/talent" className="text-sm font-semibold text-teal-700 hover:text-teal-800">Meet more talent →</Link>
+                    <Link to="/talent" className="text-sm font-semibold text-teal-700 hover:text-teal-800">Meet more talent <ArrowRight size={15} className="inline" /></Link>
                 </div>
                 <div className="mt-7 grid gap-5 md:grid-cols-3">
                     {talent.map((person) => (
