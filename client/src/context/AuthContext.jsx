@@ -56,10 +56,18 @@ function persistValue(key, value) {
   }
 }
 
+function normalizeUserId(value) {
+  if (value === null || value === undefined || value === "") return "";
+  const text = String(value).trim();
+  return /^\d+$/.test(text) ? Number(text) : text;
+}
+
 function readStoredUser() {
   try {
     const raw = readStoredValue(STORAGE_KEYS.user);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed ? { ...parsed, userId: normalizeUserId(parsed.userId ?? parsed.id) } : null;
   } catch {
     return null;
   }
@@ -87,7 +95,7 @@ export function AuthProvider({ children }) {
         const account = data.user;
         setUser((current) => ({
           ...(current || {}),
-          userId: account.userId ?? current?.userId ?? "",
+          userId: normalizeUserId(account.userId ?? current?.userId),
           email: account.email ?? current?.email ?? "",
           role: String(account.role ?? current?.role ?? "freelancer").toLowerCase(),
           displayName:
@@ -116,7 +124,7 @@ export function AuthProvider({ children }) {
     }
 
     const normalizedUser = {
-      userId: nextUser.userId ?? nextUser.id ?? nextUser.UserId ?? "",
+      userId: normalizeUserId(nextUser.userId ?? nextUser.id ?? nextUser.UserId),
       email: nextUser.email ?? nextUser.Email ?? "",
       role: String(nextUser.role ?? nextUser.Role ?? "freelancer").toLowerCase(),
       displayName:
@@ -129,16 +137,24 @@ export function AuthProvider({ children }) {
         "Marketplace member",
     };
 
+    persistValue(STORAGE_KEYS.user, JSON.stringify(normalizedUser));
+    persistValue(STORAGE_KEYS.token, nextToken ?? null);
     setUser(normalizedUser);
     setToken(nextToken ?? null);
     return normalizedUser;
   }, []);
 
   const updateUser = useCallback((partial) => {
-    setUser((current) => (current ? { ...current, ...partial } : current));
+    setUser((current) => {
+      const updated = current ? { ...current, ...partial } : current;
+      persistValue(STORAGE_KEYS.user, updated ? JSON.stringify(updated) : null);
+      return updated;
+    });
   }, []);
 
   const logout = useCallback(() => {
+    persistValue(STORAGE_KEYS.user, null);
+    persistValue(STORAGE_KEYS.token, null);
     setUser(null);
     setToken(null);
   }, []);
@@ -147,8 +163,11 @@ export function AuthProvider({ children }) {
     const nextUser = demoUsers[role];
     if (!nextUser) return null;
 
+    const demoToken = `demo-${role}-token`;
+    persistValue(STORAGE_KEYS.user, JSON.stringify(nextUser));
+    persistValue(STORAGE_KEYS.token, demoToken);
     setUser(nextUser);
-    setToken(`demo-${role}-token`);
+    setToken(demoToken);
     return nextUser;
   }, []);
 

@@ -33,7 +33,13 @@ router.get("/me", requireAuth, async (req, res) => {
       return res.status(404).json({ message: "Account not found." });
     }
 
-    return res.json({ user: result.recordset[0] });
+    const account = result.recordset[0];
+    return res.json({
+      user: {
+        ...account,
+        userId: Number(account.userId),
+      },
+    });
   } catch {
     return res.status(500).json({ message: "Could not load account." });
   }

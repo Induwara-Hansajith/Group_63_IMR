@@ -136,9 +136,9 @@ function AppLayout() {
               <Route path="/clients/:userId" element={<ClientProfileRoute />} />
               <Route path="/talent" element={<TalentDirectoryPage />} />
               <Route path="/admin/users" element={<AdminUsersPage onNotify={showToast} />} />
-              <Route path="/projects" element={<BrowseProjectsPage />} />
+              <Route path="/projects" element={<BrowseProjectsPage key="all" />} />
               <Route path="/projects/new" element={<PostProjectPage onNotify={showToast} />} />
-              <Route path="/projects/mine" element={<BrowseProjectsPage mineOnly />} />
+              <Route path="/projects/mine" element={<BrowseProjectsPage key="mine" mineOnly />} />
               <Route path="/projects/:id" element={<ProjectDetailsPage onNotify={showToast} />} />
               <Route path="/proposals" element={<MyProposalsPage onNotify={showToast} />} />
               <Route path="/assignments" element={<MyAssignmentsPage onNotify={showToast} />} />

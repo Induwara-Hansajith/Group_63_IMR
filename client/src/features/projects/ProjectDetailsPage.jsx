@@ -64,7 +64,11 @@ export default function ProjectDetailsPage({ onNotify }) {
     }, [id]);
 
     const isOwner = Boolean(
-        user && project && (user.role === "admin" || (user.role === "client" && (!project.clientId || project.clientId === user.userId))),
+        user &&
+            project &&
+            (user.role === "admin" ||
+                (user.role === "client" &&
+                    (!project.clientId || String(project.clientId) === String(user.userId)))),
     );
     const isFreelancer = !user || user.role === "freelancer";
 

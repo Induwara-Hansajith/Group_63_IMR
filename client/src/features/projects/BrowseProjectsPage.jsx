@@ -70,7 +70,12 @@ export default function BrowseProjectsPage({ mineOnly = false }) {
     const filteredProjects = useMemo(() => {
         const normalizedQuery = query.trim().toLowerCase();
         const filtered = projects.filter((project) => {
-            if (mineOnly && user?.userId && project.clientId && project.clientId !== user.userId) {
+            if (
+                mineOnly &&
+                user?.userId &&
+                project.clientId &&
+                String(project.clientId) !== String(user.userId)
+            ) {
                 return false;
             }
             if (category !== "All" && project.category?.toLowerCase() !== category.toLowerCase()) {
