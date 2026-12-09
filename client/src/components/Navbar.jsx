@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bell, BriefcaseBusiness, ChevronDown, LogOut, Search, Sparkles, User } from "lucide-react";
+import { Bell, BriefcaseBusiness, ChevronDown, LogOut, Search, User } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
@@ -50,10 +50,6 @@ export default function Navbar({ onSearch }) {
         </form>
 
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          <div className="hidden items-center gap-1 rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 lg:flex">
-            <Sparkles size={14} />
-            AI-powered
-          </div>
 
           <label className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 sm:flex">
             <span className="text-slate-400">Demo:</span>
